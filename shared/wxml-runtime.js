@@ -74,6 +74,18 @@
         p++; return { t: 'un', op: tk.v, a: primary() };
       }
       if (tk.t === 'op' && tk.v === '(') { p++; var e = cond(); eat(')'); return e; }
+      // 数组字面量（2026-11-10：源 wxml "a[i] || []" 兜底分支解析失败 → wx:for 目标非数组
+      // → 分类/位置页物品列表整体渲染不出）
+      if (tk.t === 'op' && tk.v === '[') {
+        p++;
+        var arr = [];
+        if (peek() && !(peek().t === 'op' && peek().v === ']')) {
+          arr.push(cond());
+          while (peek() && peek().t === 'op' && peek().v === ',') { p++; arr.push(cond()); }
+        }
+        eat(']');
+        return { t: 'arr', v: arr };
+      }
       if (tk.t === 'id') {
         p++;
         if (tk.v === 'true') return { t: 'lit', v: true };
@@ -141,6 +153,7 @@
   function evalNode(node, scope) {
     switch (node.t) {
       case 'lit': return node.v;
+      case 'arr': return node.v.map(function (item) { return evalNode(item, scope); });
       case 'var':
         if (node.n in scope.data) return scope.data[node.n];
         if (scope.host && typeof scope.host[node.n] === 'function') {
@@ -210,8 +223,11 @@
   // 完整插值串：'abc {{a}} def {{b+1}}' → 求值拼接（单段且整段 {{}} 时返回原值——保留对象/数组类型，供 dataset 传递）
   function evalInterp(text, scope) {
     if (text.indexOf('{{') < 0) return text;
-    var m = /^\s*\{\{([\s\S]*)\}\}\s*$/.exec(text);
-    if (m) {
+    // 🔴 整段单插值判定必须防相邻双插值（2026-11-10 实测）：{{a}}{{b}} 会被锚定 $ 的
+    // 整段匹配跨边界捕获成一个表达式（如弹窗标题 "{{mode === 'edit' ? '编辑' : '添加'}}{{entityLabel}}"）
+    // → 解析失败 → 整段渲染空。捕获内再含 }} 说明不是单插值，落 replace 逐段求值拼接。
+    var m = /^\s*\{\{([\s\S]*?)\}\}\s*$/.exec(text);
+    if (m && m[1].indexOf('}}') < 0) {
       var ast = compile(m[1]);
       return ast ? evalNode(ast, scope) : '';
     }
@@ -585,6 +601,11 @@
     var cur = domEvent.target;
     while (cur && cur !== rootEl) {
       if (cur.getAttribute) {
+        // wx-picker 日期选择（2026-11-10）：tap 委托路径特判——picker 无 data-b-tap，
+        // 遍历到它时直接调打开入口（必须在祖先 catchtap 截杀前完成，见 ui-kit __pickerOpen）
+        if (wxType === 'tap' && cur.tagName === 'WX-PICKER' && pickerOpenFn) {
+          pickerOpenFn(cur);
+        }
         var bindFn = cur.getAttribute('data-b-' + wxType);
         var catchFn = cur.getAttribute('data-c-' + wxType);
         if (preventOnly && (bindFn || catchFn)) { domEvent.preventDefault(); return; }
@@ -665,6 +686,7 @@
 
   var componentRegistry = {};
   var pickerFactory = null; // 由外部注册（UiKit 弹层实现），签名 (el, fireChange) —— wx-picker 模拟
+  var pickerOpenFn = null;  // wx-picker 打开入口（UiKit.__pickerOpen），fireHandlers 委托路径调用
 
   function registerComponent(name, config) {
     config.__name = name;
@@ -701,6 +723,24 @@
     }
   }
 
+  // WXML 组件属性名归一（2026-11-10 实测）：properties 定义是 camelCase，源 wxml 属性写
+  // dash-case（category-picker-options），HTML 解析后 DOM 属性恒小写——getAttribute('camelCase')
+  // 恒 null → 属性永远落默认值（item-dialog 分类/位置选项数组为空=面板零选项）。
+  // 归一口径：camelCase → dash-case → 与 DOM 属性小写比较。
+  function canonPropName(s) {
+    return String(s).replace(/[A-Z]/g, function (c) { return '-' + c.toLowerCase(); });
+  }
+  function resolveCanonicalPropName(inst, name) {
+    var props = inst.__cfgProps || {};
+    if (props[name] !== undefined) return name;
+    var canon = canonPropName(name);
+    var keys = Object.keys(props);
+    for (var i = 0; i < keys.length; i++) {
+      if (canonPropName(keys[i]) === canon) return keys[i];
+    }
+    return name;
+  }
+
   function createComponentInstance(hostEl, cfg, hostScope, page) {
     var inst = {
       __isComponent: true,
@@ -724,6 +764,13 @@
     Object.keys(propsDef).forEach(function (pn) {
       var def = propsDef[pn];
       var raw = hostEl.getAttribute(pn);
+      if (raw == null) {
+        var canon = canonPropName(pn);
+        var hAttrs = hostEl.attributes;
+        for (var hi = 0; hi < hAttrs.length; hi++) {
+          if (hAttrs[hi].name.toLowerCase() === canon) { raw = hAttrs[hi].value; break; }
+        }
+      }
       var v;
       if (raw == null) v = def && def.value !== undefined ? def.value : undefined;
       else if (hasInterp(raw)) v = evalInterp(raw, hostScope);
@@ -810,6 +857,8 @@
 
   // 宿主属性变化 → 更新 properties（applyAttr 转发）
   function updateComponentProp(inst, name, value) {
+    // DOM 属性名（dash-case）→ properties 定义名（camelCase）归一，防 ghost 键
+    name = resolveCanonicalPropName(inst, name);
     var def = (inst.__cfgProps || {})[name];
     var v = coerceType(value, def && def.type);
     if (inst.properties[name] === v) return;
@@ -941,7 +990,14 @@
     __debug: { collectBinds: collectBinds, renderDirectives: renderDirectives }
   };
 
-  if (typeof window !== 'undefined') window.WxmlRuntime = WxmlRuntime;
+  if (typeof window !== 'undefined') {
+    window.WxmlRuntime = WxmlRuntime;
+    // wx-picker 打开入口由 UiKit 提供（bundle 加载序固定：ui-kit 先于本模块执行）；
+    // 缺注册时 picker 点击无响应，见 ui-kit.js __pickerOpen
+    if (window.UiKit && typeof window.UiKit.__pickerOpen === 'function') {
+      pickerOpenFn = window.UiKit.__pickerOpen;
+    }
+  }
   return WxmlRuntime;
 })();
 export default null;

@@ -57,6 +57,13 @@ var UiKit = (function (global) {
       + 'border:3px solid rgba(255,255,255,.3);border-top-color:#fff;animation:uk-rot .8s linear infinite;}'
       + '@keyframes uk-rot{to{transform:rotate(360deg)}}'
       + '.uk-loading-txt{font-size:13px;color:#fff;line-height:1.4;padding:0 8px;}'
+      + '.uk-picker-head{display:flex;align-items:center;justify-content:space-between;height:48px;'
+      + 'padding:0 16px;border-bottom:1px solid #eee;}'
+      + '.uk-picker-btn{font-size:16px;color:#576b95;cursor:pointer;padding:8px;}'
+      + '.uk-picker-title{font-size:15px;color:#333;font-weight:600;}'
+      + '.uk-picker-cols{display:flex;padding:16px;}'
+      + '.uk-picker-cols select{-webkit-flex:1;flex:1;height:44px;font-size:16px;margin:0 6px;'
+      + 'border:1px solid #e5e5e5;border-radius:8px;background:#fff;color:#333;padding:0 8px;}'
       + '.uk-fade-out{opacity:0;}';
     var style = el('style');
     style.id = 'uikit-styles';
@@ -185,12 +192,138 @@ var UiKit = (function (global) {
     }
   }
 
+  // ============ wx <picker mode="date"> 的 Web 模拟（2026-11-10 B1 修复） ============
+  // 日期选择层：三列原生 select（年/月/日）+ 取消/确定；Promise resolve 'YYYY-MM-DD'
+  // （取消 resolve null）。start/end/value 均为 'YYYY-MM-DD'；年/月联动钳制选项在
+  // [start, end] 区间内。Chrome 61 兼容：select 原生控件（无滚轮物理），无 ES2017+ 语法。
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function parseYmd(s) {
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(s || ''));
+    if (!m) return null;
+    var d = { y: +m[1], m: +m[2], d: +m[3] };
+    var dt = new global.Date(d.y, d.m - 1, d.d);
+    if (dt.getFullYear() !== d.y || dt.getMonth() !== d.m - 1 || dt.getDate() !== d.d) return null;
+    return d;
+  }
+  function daysInMonth(y, m) { return new global.Date(y, m, 0).getDate(); }
+
+  function fillSel(sel, from, to, picked, unit) {
+    while (sel.firstChild) { sel.removeChild(sel.firstChild); }
+    if (picked < from) { picked = from; }
+    if (picked > to) { picked = to; }
+    for (var v = from; v <= to; v++) {
+      var opt = global.document.createElement('option');
+      opt.value = String(v);
+      opt.textContent = String(v) + unit;
+      sel.appendChild(opt);
+    }
+    sel.value = String(picked);
+  }
+
+  function datePicker(opts) {
+    injectStyles();
+    var o = opts || {};
+    var today = parseYmd(function () {
+      var d = new global.Date();
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+    }());
+    var start = parseYmd(o.start);
+    var end = parseYmd(o.end);
+    var cur = parseYmd(o.value) || today;
+    // 钳进 [start, end]（字符串序比较对补零串即日期序）
+    function ymd(d) { return d.y + '-' + pad2(d.m) + '-' + pad2(d.d); }
+    if (start && ymd(cur) < ymd(start)) { cur = start; }
+    if (end && ymd(cur) > ymd(end)) { cur = end; }
+
+    var mask = el('div', 'uk-mask');
+    mask.style.zIndex = String(11300);
+    var sheet = el('div', 'uk-sheet');
+    sheet.style.zIndex = String(11301);
+    var head = el('div', 'uk-picker-head');
+    var cancel = el('div', 'uk-picker-btn', '取消');
+    head.appendChild(cancel);
+    head.appendChild(el('div', 'uk-picker-title', o.title || '选择日期'));
+    var ok = el('div', 'uk-picker-btn', '确定');
+    head.appendChild(ok);
+
+    var cols = el('div', 'uk-picker-cols');
+    var selY = el('select'), selM = el('select'), selD = el('select');
+    cols.appendChild(selY); cols.appendChild(selM); cols.appendChild(selD);
+    sheet.appendChild(head);
+    sheet.appendChild(cols);
+
+    var done = false;
+    var settle = null;
+    function close(res) {
+      if (done) { return; }
+      done = true;
+      global.document.body.removeChild(mask);
+      global.document.body.removeChild(sheet);
+      if (settle) { settle(res); }
+    }
+    var p = new global.Promise(function (resolve) { settle = resolve; });
+
+    var yearFrom = start ? start.y : cur.y - 100;
+    var yearTo = end ? end.y : cur.y + 100;
+    function refillMonths(keep) {
+      var y = +selY.value;
+      var mFrom = (start && start.y === y) ? start.m : 1;
+      var mTo = (end && end.y === y) ? end.m : 12;
+      fillSel(selM, mFrom, mTo, keep || cur.m, '月');
+      refillDays();
+    }
+    function refillDays(keep) {
+      var y = +selY.value;
+      var m = +selM.value;
+      var dFrom = (start && start.y === y && start.m === m) ? start.d : 1;
+      var dTo = (end && end.y === y && end.m === m) ? end.d : daysInMonth(y, m);
+      fillSel(selD, dFrom, dTo, keep || cur.d, '日');
+    }
+    fillSel(selY, yearFrom, yearTo, cur.y, '年');
+    refillMonths();
+    selY.addEventListener('change', function () { refillMonths(); });
+    selM.addEventListener('change', function () { refillDays(); });
+
+    cancel.addEventListener('click', function () { close(null); });
+    mask.addEventListener('click', function () { close(null); });
+    ok.addEventListener('click', function () {
+      close((+selY.value) + '-' + pad2(+selM.value) + '-' + pad2(+selD.value));
+    });
+    global.document.body.appendChild(mask);
+    global.document.body.appendChild(sheet);
+    return p;
+  }
+
+  // wx-picker 打开入口（wxml-runtime fireHandlers 委托路径调用，2026-11-10）：
+  // 🔴 不能用元素级 addEventListener——运行时事件统一绑在 section 根的捕获阶段
+  // （bindEvents 第三参 true），祖先 catchtap 的 stopPropagation 会在事件到达
+  // 目标前截杀一切直接监听（实证：baby-birthday-dialog 的 catchtap=preventClose
+  // 使 picker 点击层全灭）。确认后写 el.value 并派发 change，运行时事件委托把
+  // detail.value 送回 bindchange（wx 语义：取消不派发 change）
+  function __pickerOpen(pk) {
+    var mode = pk.getAttribute('mode') || 'date';
+    if (mode !== 'date') { return; } // 当前源项目仅用 date；其他模式留待需求出现
+    var val = pk.value;
+    if (val == null || val === '') { val = pk.getAttribute('value') || ''; }
+    datePicker({
+      value: val,
+      start: pk.getAttribute('start') || '',
+      end: pk.getAttribute('end') || ''
+    }).then(function (result) {
+      if (result === null) { return; }
+      try { pk.value = result; } catch (e) { /* 只读宿主容错 */ }
+      pk.dispatchEvent(new global.Event('change', { bubbles: true }));
+    });
+  }
+
   var kit = {
     toast: toast,
     modal: modal,
     actionSheet: actionSheet,
     loading: loading,
-    hideLoading: hideLoading
+    hideLoading: hideLoading,
+    datePicker: datePicker,
+    __pickerOpen: __pickerOpen
   };
 
   global.UiKit = kit;
