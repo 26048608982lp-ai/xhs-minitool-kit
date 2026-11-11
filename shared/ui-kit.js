@@ -301,8 +301,12 @@ var UiKit = (function (global) {
   // 使 picker 点击层全灭）。确认后写 el.value 并派发 change，运行时事件委托把
   // detail.value 送回 bindchange（wx 语义：取消不派发 change）
   function __pickerOpen(pk) {
-    var mode = pk.getAttribute('mode') || 'date';
-    if (mode !== 'date') { return; } // 当前源项目仅用 date；其他模式留待需求出现
+    // 🔴 无 mode 属性时微信默认是 selector（不是 date）——2026-11-11 V2.5.4 拒审根因：
+    // 默认写成 date 使批量底栏「移动分类/移动位置」（无 mode 的 selector 用法）被
+    // 日期层劫持 = 审核口径「页面按钮无法点击」。当前仅实现 date；selector 维持
+    // V2.5.3 过审基线的 no-op（批量移动为既有不可用功能，见验收记录遗留段）。
+    var mode = pk.getAttribute('mode') || 'selector';
+    if (mode !== 'date') { return; }
     var val = pk.value;
     if (val == null || val === '') { val = pk.getAttribute('value') || ''; }
     datePicker({
