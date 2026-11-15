@@ -204,7 +204,10 @@ var TITLE = QS.get('title') || '预览台';
   // ── 数值面板：① 关键参数摘要卡（真源=config/schema.json 的 x-summary 白名单，借鉴 aigamedesign SUMMARY_FIELDS 模式：
   //     dot path 深取值（数字段=数组索引）+ 人性化中文 label + format 渲染 + 值缺失自动隐藏条目）
   //              ② 完整配置树（全量 flatten，折叠降级+搜索） ──
-  var CFG_FILES = ['cosmetics', 'customers', 'economy', 'game', 'products', 'progression'];
+  // v3.2 泛化：文件清单真源 = config/schema.json 顶层 x-files（项目自报数值面板展示哪些域文件，
+  // 大数据池文件如关卡表不进面板）；缺省 fallback 经营同构组（旧 schema 无 x-files 时行为不变）
+  var CFG_DEFAULT_FILES = ['cosmetics', 'customers', 'economy', 'game', 'products', 'progression'];
+  var cfgFiles = [];
   var DOMAIN_META = { // 域显示名与图标（仅展示层；白名单在游戏侧 schema）
     economy: ['💰', '经济'], progression: ['📈', '节奏'], customers: ['👥', '客群'],
     products: ['🧾', '商品'], game: ['🏷️', '品牌'], cosmetics: ['🎨', '装扮']
@@ -256,28 +259,32 @@ var TITLE = QS.get('title') || '预览台';
   }
   function loadConfig() {
     if (cfgRows) { renderConfig(document.getElementById('cfg-search').value); return; }
-    var schemaPromise = fetch('/config/schema.json').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-    Promise.all([schemaPromise].concat(CFG_FILES.map(function (f) {
-      return fetch('/config/' + f + '.json').then(function (r) {
-        if (!r.ok) throw new Error(f + '.json ' + r.status);
-        return r.json();
-      }).then(function (j) {
-        var out = [];
-        flatten(j, '', f, out);
-        return { j: j, rows: out };
+    var declared = false; // schema 是否声明了 x-files（区分"无 config"与"声明文件缺失"两种失败提示）
+    fetch('/config/schema.json').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }).then(function (schema) {
+      declared = !!(schema && schema['x-files']);
+      cfgFiles = (schema && schema['x-files']) || CFG_DEFAULT_FILES;
+      return Promise.all(cfgFiles.map(function (f) {
+        return fetch('/config/' + f + '.json').then(function (r) {
+          if (!r.ok) throw new Error(f + '.json ' + r.status);
+          return r.json();
+        }).then(function (j) {
+          var out = [];
+          flatten(j, '', f, out);
+          return { j: j, rows: out };
+        });
+      })).then(function (lists) {
+        cfgJson = {};
+        cfgRows = [];
+        lists.forEach(function (r, i) { cfgJson[cfgFiles[i]] = r.j; cfgRows = cfgRows.concat(r.rows); });
+        renderSummary(schema && schema['x-summary']);
+        renderConfig(document.getElementById('cfg-search').value);
       });
-    }))).then(function (results) {
-      var schema = results[0];
-      var lists = results.slice(1);
-      cfgJson = {};
-      cfgRows = [];
-      lists.forEach(function (r, i) { cfgJson[CFG_FILES[i]] = r.j; cfgRows = cfgRows.concat(r.rows); });
-      renderSummary(schema && schema['x-summary']);
-      renderConfig(document.getElementById('cfg-search').value);
     }).catch(function (e) {
       document.getElementById('cfg-summary').innerHTML = '';
       document.getElementById('cfg-list').innerHTML =
-        '<div class="cfg-empty">本工具无 config/ 数值真源（' + e.message + '）——可接入自定义关键参数面板（schema x-summary 或独立声明）</div>';
+        '<div class="cfg-empty">' + (declared
+          ? 'config/schema.json x-files 声明的文件加载失败（' + e.message + '）——检查 x-files 与 config/ 目录是否一致'
+          : '本工具无 config/ 数值真源（' + e.message + '）——可在 schema 声明 x-files + x-summary 接入数值面板') + '</div>';
       document.getElementById('cfg-full').style.display = 'none';
     });
   }
@@ -291,7 +298,7 @@ var TITLE = QS.get('title') || '预览台';
     }) : cfgRows;
     if (!rows.length) { box.innerHTML = '<div class="cfg-empty">无匹配</div>'; return; }
     var html = '';
-    CFG_FILES.forEach(function (f) {
+    cfgFiles.forEach(function (f) {
       var list = rows.filter(function (r) { return r.file === f; });
       if (!list.length) return;
       html += '<details' + (kw ? ' open' : '') + '><summary><b>' + f + '.json</b> <span class="cnt">' + list.length + ' 项</span></summary><table class="cfg-table">';
