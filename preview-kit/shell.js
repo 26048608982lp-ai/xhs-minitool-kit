@@ -95,16 +95,20 @@ var TITLE = QS.get('title') || '预览台';
   });
   document.getElementById('btn-shot').addEventListener('click', shot);
 
-  // 截图分形态（v3 preview-kit）：
-  // ① canvas 形态（游戏类）：同 origin 取 iframe 内最大 canvas 原始分辨率导出（2D 无 taint；
-  //    WebGL 未开 preserveDrawingBuffer 会黑帧——2D 游戏不适用此坑）
-  // ② DOM 形态（工具类，无 canvas）：懒加载 vendor/html2canvas.min.js 进 iframe 文档，
+  // 截图分形态（v3 preview-kit；v3.2 可见性过滤）：
+  // ① canvas 形态（游戏类）：同 origin 取 iframe 内最大「可见」canvas 原始分辨率导出（2D 无 taint；
+  //    WebGL 未开 preserveDrawingBuffer 会黑帧——2D 游戏不适用此坑）。
+  //    可见过滤：offsetWidth/Height > 0 且不在视口外（工具类常有隐藏海报 canvas，如 hamassistant
+  //    left:-9999px 的 posterCanvas——按尺寸直取会截到空白帧）
+  // ② DOM 形态（无可见 canvas）：懒加载 vendor/html2canvas.min.js 进 iframe 文档，
   //    在 iframe 上下文对 body 截图（scale=档位 dpr 保持清晰度）
   function shot() {
     var doc;
     try { doc = frame.contentDocument; } catch (e) { doc = null; }
     if (!doc || !doc.body) { statusbar.textContent = '截图失败：游戏文档未就绪'; return; }
-    var canvases = Array.prototype.slice.call(doc.querySelectorAll('canvas'));
+    var canvases = Array.prototype.slice.call(doc.querySelectorAll('canvas')).filter(function (c) {
+      return c.offsetWidth > 0 && c.offsetHeight > 0 && c.getBoundingClientRect().left > -c.offsetWidth;
+    });
     if (canvases.length) {
       var src = canvases.reduce(function (a, b) { return (a.width * a.height >= b.width * b.height) ? a : b; });
       var out = document.createElement('canvas');
