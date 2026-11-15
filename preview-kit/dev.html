@@ -127,28 +127,33 @@
       <button disabled title="预留：经济模拟可视化（simulate-economy 面板位）">经济</button>
     </nav>
     <div class="panel" id="panel-tuning">
-      <div class="card">
-        <h3>难度</h3>
-        <div class="diff-row" id="tun-diff"></div>
-        <div class="note">切换后自动重载生效（仅游戏类接入 tuning 桥时可用）</div>
+      <!-- 固定 UI：经营类三游戏（tuning.js 旧协议，回执无 params） -->
+      <div id="tun-fixed">
+        <div class="card">
+          <h3>难度</h3>
+          <div class="diff-row" id="tun-diff"></div>
+          <div class="note">切换后自动重载生效（仅游戏类接入 tuning 桥时可用）</div>
+        </div>
+        <div class="card">
+          <h3>每日目标</h3>
+          <label>目标倍率 <output id="o-target">1.00</output>x</label>
+          <input id="r-target" type="range" min="0.5" max="2" step="0.05" value="1">
+          <div class="note">重开当日生效</div>
+        </div>
+        <div class="card">
+          <h3>客群节奏</h3>
+          <label>出客间隔倍率 <output id="o-spawn">1.00</output>x</label>
+          <input id="r-spawn" type="range" min="0.5" max="2" step="0.05" value="1">
+          <div class="note">重开当日生效</div>
+        </div>
+        <div class="card">
+          <h3>会话</h3>
+          <button class="wide" id="tun-restart">重开生效</button>
+          <div class="note">调参存 sessionStorage（__dev_tuning），reload 后仍生效；不进 zip</div>
+        </div>
       </div>
-      <div class="card">
-        <h3>每日目标</h3>
-        <label>目标倍率 <output id="o-target">1.00</output>x</label>
-        <input id="r-target" type="range" min="0.5" max="2" step="0.05" value="1">
-        <div class="note">重开当日生效</div>
-      </div>
-      <div class="card">
-        <h3>客群节奏</h3>
-        <label>出客间隔倍率 <output id="o-spawn">1.00</output>x</label>
-        <input id="r-spawn" type="range" min="0.5" max="2" step="0.05" value="1">
-        <div class="note">重开当日生效</div>
-      </div>
-      <div class="card">
-        <h3>会话</h3>
-        <button class="wide" id="tun-restart">重开生效</button>
-        <div class="note">调参存 sessionStorage（__dev_tuning），reload 后仍生效；不进 zip</div>
-      </div>
+      <!-- 动态 UI：调参协议 v2（state.info 回执带 params 声明数组，壳按声明渲染；brickout 首个消费者） -->
+      <div id="tun-dynamic" hidden></div>
     </div>
     <div class="panel" id="panel-config" hidden>
       <div id="cfg-summary"><div class="cfg-empty">载入中…</div></div>

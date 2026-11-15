@@ -188,6 +188,10 @@ var TITLE = QS.get('title') || '预览台';
 
   function syncTuningPanel(p) {
     if (!p) return;
+    // v2 分支：回执带 params 声明数组 → 壳按声明动态渲染（消费方自定义参数集，如 brickout）
+    if (p.params && p.params.length) { renderDynamicTuning(p); return; }
+    document.getElementById('tun-fixed').hidden = false;
+    document.getElementById('tun-dynamic').hidden = true;
     diffBox.querySelectorAll('[data-diff]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-diff') === p.difficulty);
     });
@@ -199,6 +203,49 @@ var TITLE = QS.get('title') || '预览台';
       document.getElementById('r-spawn').value = p.spawnRate;
       document.getElementById('o-spawn').textContent = Number(p.spawnRate).toFixed(2);
     }
+  }
+
+  // 调参协议 v2（2026-11-15）：state.info.params = [{key,label,min,max,step,format,note,value}]，
+  // 无 difficulty 字段则不出难度卡（如 brickout 无难度档）。命令通道复用 tuning.set/restart 不变。
+  function renderDynamicTuning(p) {
+    document.getElementById('tun-fixed').hidden = true;
+    var box = document.getElementById('tun-dynamic');
+    box.hidden = false;
+    var fmt = function (item, v) { return item.format === 'percent' ? Math.round(v * 100) + '%' : String(v); };
+    var html = '';
+    if (p.difficulty != null) {
+      html += '<div class="card"><h3>难度</h3><div class="diff-row">';
+      html += ['EASY', 'NORMAL', 'HARD'].map(function (d) {
+        return '<button data-diff="' + d + '"' + (d === p.difficulty ? ' class="active"' : '') + '>' + d + '</button>';
+      }).join('');
+      html += '</div><div class="note">切换后自动重载生效</div></div>';
+    }
+    p.params.forEach(function (item) {
+      var val = item.value != null ? item.value : 0;
+      html += '<div class="card"><h3>' + esc(item.label) + '</h3>'
+        + '<label><output id="dyn-out-' + item.key + '">' + esc(fmt(item, val)) + '</output></label>'
+        + '<input id="dyn-in-' + item.key + '" type="range" min="' + item.min + '" max="' + item.max + '" step="' + item.step + '" value="' + val + '">'
+        + (item.note ? '<div class="note">' + esc(item.note) + '</div>' : '')
+        + '</div>';
+    });
+    html += '<div class="card"><h3>会话</h3><button class="wide" id="dyn-restart">重开生效</button>'
+      + '<div class="note">调参存 sessionStorage（__dev_tuning），reload 后仍生效；不进 zip</div></div>';
+    box.innerHTML = html;
+    box.querySelectorAll('[data-diff]').forEach(function (b) {
+      b.addEventListener('click', function () { send('tuning.diff', b.getAttribute('data-diff')); });
+    });
+    p.params.forEach(function (item) {
+      var r = document.getElementById('dyn-in-' + item.key);
+      var o = document.getElementById('dyn-out-' + item.key);
+      if (!r || !o) return;
+      r.addEventListener('input', function () {
+        var v = parseFloat(r.value);
+        o.textContent = fmt(item, v);
+        send('tuning.set', { k: item.key, v: v });
+      });
+    });
+    var rs = document.getElementById('dyn-restart');
+    if (rs) rs.addEventListener('click', function () { send('tuning.restart'); });
   }
 
   // ── 数值面板：① 关键参数摘要卡（真源=config/schema.json 的 x-summary 白名单，借鉴 aigamedesign SUMMARY_FIELDS 模式：
