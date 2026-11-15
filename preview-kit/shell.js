@@ -95,6 +95,44 @@ var TITLE = QS.get('title') || '预览台';
   });
   document.getElementById('btn-shot').addEventListener('click', shot);
 
+  // ── 清存档（v3.2 实装）：清游戏 localStorage + sessionStorage 并重载。
+  //    注意同源共享 localStorage：壳的档位选择 __dev_profile 也在此池，必须保留 ──
+  document.getElementById('btn-clear').addEventListener('click', function () {
+    var docWin;
+    try { docWin = frame.contentWindow; } catch (e) { docWin = null; }
+    if (!docWin || !docWin.localStorage) { statusbar.textContent = '清存档失败：游戏文档未就绪'; return; }
+    var removed = 0;
+    try {
+      Object.keys(docWin.localStorage).forEach(function (k) {
+        if (k === SS_KEY) return; // 保留壳档位选择
+        docWin.localStorage.removeItem(k);
+        removed++;
+      });
+      docWin.sessionStorage.clear();
+    } catch (e) { statusbar.textContent = '清存档失败：' + e.message; return; }
+    statusbar.textContent = '已清存档 ' + removed + ' 键（保留档位选择）→ 重载';
+    frame.contentWindow.location.reload();
+  });
+
+  // ── 性能/FPS（v3.2 实装）：壳侧 rAF 采样——同源 iframe 与父页面同主线程同渲染管线，掉帧一致 ──
+  var fpsOn = false, fpsFrames = 0, fpsLast = 0;
+  var perfBtn = document.getElementById('btn-perf');
+  perfBtn.addEventListener('click', function () {
+    fpsOn = !fpsOn;
+    if (fpsOn) { fpsFrames = 0; perfBtn.textContent = '性能…'; requestAnimationFrame(fpsTick); }
+    else perfBtn.textContent = '性能';
+  });
+  function fpsTick(ts) {
+    if (!fpsOn) return;
+    fpsFrames++;
+    if (fpsFrames === 1) { fpsLast = ts; }
+    else if (ts - fpsLast >= 1000) {
+      perfBtn.textContent = '性能 ' + Math.round(fpsFrames * 1000 / (ts - fpsLast));
+      fpsFrames = 0;
+    }
+    requestAnimationFrame(fpsTick);
+  }
+
   // 截图分形态（v3 preview-kit；v3.2 可见性过滤）：
   // ① canvas 形态（游戏类）：同 origin 取 iframe 内最大「可见」canvas 原始分辨率导出（2D 无 taint；
   //    WebGL 未开 preserveDrawingBuffer 会黑帧——2D 游戏不适用此坑）。
