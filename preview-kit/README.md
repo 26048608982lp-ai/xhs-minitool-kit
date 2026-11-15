@@ -43,6 +43,23 @@ vendor/html2canvas.min.js  DOM 形态截图用（仅工具类懒加载，MIT）
 
 ## 版本
 
+- v3.2 2026-11-15 泛化三断点修复+八消费者全覆盖（RedNoteGame 预览台一周计划 D1-D5）：
+  - 数值面板文件清单读 schema `x-files`（缺省 fallback 经营 6 文件；大数据池文件如关卡表不进面板）
+  - 调参协议 v2：`state.info` 回执带 `params` 声明数组（key/label/min/max/step/format/note/value），壳按声明动态渲染滑杆；无 `difficulty` 字段则不出难度卡；无 params fallback 固定 UI 不变（brickout 首个消费者）
+  - 截图 canvas 可见性过滤（工具类隐藏海报 canvas 不再误截空白帧）
+  - 清存档实装（清游戏 localStorage+sessionStorage，同源池保留壳档位键 `__dev_profile`）+ FPS 实装（壳侧 rAF 采样，同源 iframe 同主线程掉帧一致）
 - v3 2026-11-09 preview-kit 单份参数化（真源落本目录，业务仓删副本改映射）；截图分形态（canvas 直取/html2canvas 懒加载）
 - v2 2026-11-09 两栏+顶栏通栏/scale 一屏/postMessage 调参桥/截图/config 树（业务仓副本时代）
 - v1 2026-10-30 初版档位壳（nianhuo 首例，机制详见 RedNoteGame `nianhuo/docs/本地预览器方案.md`）
+
+## 消费者覆盖（2026-11-15）
+
+| 消费者 | 形态 | 调参 | 数值面板 | 回归 |
+|---|---|---|---|---|
+| nianhuo/guandong/naicha | 游戏 | 旧协议（targetRate/spawnRate 固定 UI） | x-summary 摘要+6 文件 | `verify/devcheck.mjs` 19 判据 |
+| brickout | 游戏 | **v2 params 声明**（SPEED0/PADDLE_W/LIVES/CAP_RATE_COLOR） | x-files 3 文件+摘要 | 同上 |
+| lianhuanjian/jianzhen | 游戏 | 无接收端（滑杆惰性） | 无 config 降级提示 | 同上 |
+| hamassistant（RedNoteMiniTool） | DOM 工具 | 无 | 无 config 降级提示 | devcheck 18 判据（canvas:false）；dev.mjs 内存注入 index.html |
+| _template | 模板 | 无 | x-files=["game"] | 冒烟 |
+
+工具类（hamassistant）dev 入口无独立文件：dev.mjs 读 build 产物 index.html 内存拼接注入（bundle 引用替换为 profiles/inject/bundle-dev），watch 产物 js/bundle-dev.js 独立于 release 真身。
