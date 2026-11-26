@@ -1,0 +1,4 @@
+{
+  "ball": { "radius": 24, "speed": 3, "color": "#FF7A59" },
+  "round": { "seconds": 60 }
+}

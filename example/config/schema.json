@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "preview-kit 示例：数值面板声明",
+  "description": "x-files = 数值面板展示哪些 config 文件；x-summary = 顶部关键参数摘要（path 相对该文件根；format ∈ percent / multiplier / currency / seconds / plain）",
+  "x-files": ["game"],
+  "x-summary": {
+    "game": [
+      { "path": "ball.radius", "label": "小球半径", "format": "plain" },
+      { "path": "ball.speed", "label": "弹跳速度", "format": "plain" },
+      { "path": "round.seconds", "label": "回合时长", "format": "seconds" }
+    ]
+  }
+}

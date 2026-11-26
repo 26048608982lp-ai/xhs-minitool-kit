@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- game-dev.html — 本地预览入口（不进 zip）：inject 先于游戏脚本执行，模拟窗口尺寸/安全区/DPR -->
+<!-- 真实项目这里是 preview/bundle-dev.js（打包产物）；示例项目无构建步骤，直接引 game.js -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>preview-kit 示例 [DEV]</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #141821; }
+    #gameCanvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <script src="/_kit/preview-kit/profiles.js"></script>
+  <script src="/_kit/preview-kit/inject.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
