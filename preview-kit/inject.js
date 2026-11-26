@@ -253,9 +253,13 @@
       var canConstruct = typeof Reflect === 'object' && typeof Reflect.construct === 'function';
       var ProbeAudio = function () {
         noteAudio();
-        // 照原生构造器的语义转发：被 new 时保留子类（new.target），被当普通函数调用时照常返回一个新元素
-        if (canConstruct && typeof new.target === 'object') return Reflect.construct(NativeAudio, arguments, new.target);
-        return NativeAudio.apply(this, arguments);
+        // 照原生构造器的语义转发。new.target 指向谁，造出来的元素就属于谁——
+        // class X extends Audio 的实例仍然是 X 的实例；不带 new 调用时交给原生去处理
+        if (typeof new.target === 'undefined') return NativeAudio.apply(this, arguments);
+        if (canConstruct) return Reflect.construct(NativeAudio, arguments, new.target);
+        var args = [null];
+        for (var i = 0; i < arguments.length; i++) args.push(arguments[i]);
+        return new (Function.prototype.bind.apply(NativeAudio, args))();
       };
       ProbeAudio.prototype = NativeAudio.prototype;
       window.Audio = ProbeAudio;
