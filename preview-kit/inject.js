@@ -299,6 +299,7 @@
       }
       return added;
     };
-    setTimeout(function () { bootGraceOver = true; checkInput(); risksDone = true; }, 3000);
+    // 宽限期过后通知预览台一声：驱动库等结论时等的是预览台自己收到的这个通知，不是回来读页面里的标志
+    setTimeout(function () { bootGraceOver = true; checkInput(); risksDone = true; post('riskGraceOver', true); }, 3000);
   }
 })();

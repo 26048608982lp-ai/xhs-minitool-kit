@@ -37,6 +37,7 @@ var TITLE = QS.get('title') || '预览台';
   var lastTuning = null; // 最近一次 state.info 回执；页面重载后清空
   var logs = [];         // 本次加载以来的日志（页面重载时清空）
   var risks = {};        // 自动检出：id → 说明；false / 缺席 = 未命中
+  var riskGraceOver = false; // 页面是否已通知「加载 3 秒的宽限期过了」——在此之前「没有命中」还不算结论
 
   function store(key, val) {
     try {
@@ -144,6 +145,7 @@ var TITLE = QS.get('title') || '预览台';
       title: TITLE, game: GAME, profile: current, frame: { w: frameW, h: frameH }, scale: curScale,
       touchSim: touchOn, tab: curTab, expected: expected, actual: actual, tuning: lastTuning,
       logCounts: { error: errCount, warn: warnCount, total: logs.length },
+      riskGraceOver: riskGraceOver,
       risks: Object.keys(risks).filter(function (id) { return risks[id]; }).map(function (id) { return { id: id, text: risks[id] }; })
     };
   }
@@ -348,6 +350,7 @@ var TITLE = QS.get('title') || '预览台';
   function onInjectMessage(m) {
     if (m.type === 'log' && m.payload) pushLog(m.payload.level, m.payload.text);
     else if (m.type === 'risk' && m.payload) setRisk(m.payload.id, m.payload.text);
+    else if (m.type === 'riskGraceOver') { riskGraceOver = true; renderRiskHint(); }
   }
   window.__devInject = function (m) {
     try { if (m && m.src === 'dev-inject') onInjectMessage(m); } catch (e) { /* 壳自己的错不能抛回页面的调用栈 */ }
@@ -660,12 +663,18 @@ var TITLE = QS.get('title') || '预览台';
     if (cfgRows) renderConfig(this.value);
   });
 
-  // ── 自动检出（inject.js 的真机差异探针经 postMessage 报上来）──
+  // ── 自动检出（inject.js 的真机差异探针报上来：同源直接调用，postMessage 兜底）──
   var tabDevice = document.getElementById('tab-device');
+  function renderRiskHint() {
+    var live = Object.keys(risks).filter(function (k) { return risks[k]; });
+    var none = document.getElementById('risk-none');
+    none.hidden = live.length > 0;
+    none.textContent = '页面加载 3 秒后检查两类写法：音频 API、输入事件监听。' + (riskGraceOver ? '暂无命中。' : '正在检查…');
+    tabDevice.innerHTML = '真机' + (live.length ? ' <b class="badge warn">' + live.length + '</b>' : '');
+  }
   function setRisk(id, text) {
     risks[id] = text || false;
     var box = document.getElementById('risk-list');
-    var none = document.getElementById('risk-none');
     var row = box.querySelector('[data-risk="' + id + '"]');
     if (!text) {
       if (row) box.removeChild(row);
@@ -674,17 +683,27 @@ var TITLE = QS.get('title') || '预览台';
         row = document.createElement('div');
         row.className = 'risk';
         row.setAttribute('data-risk', id);
-        box.insertBefore(row, none);
+        box.insertBefore(row, document.getElementById('risk-none'));
       }
       row.textContent = '⚠ ' + text;
     }
-    var live = Object.keys(risks).filter(function (k) { return risks[k]; });
-    none.hidden = live.length > 0;
-    tabDevice.innerHTML = '真机' + (live.length ? ' <b class="badge warn">' + live.length + '</b>' : '');
+    renderRiskHint();
   }
   function resetRisks() {
     Object.keys(risks).forEach(function (id) { setRisk(id, null); });
     risks = {};
+    riskGraceOver = false;
+    renderRiskHint();
+  }
+  // 等宽限期结束再给结论。等的是预览台自己收到的通知，不去读页面里的标志——两个框架的状态分两次读，中间有缝
+  function waitRisks(timeout) {
+    return new Promise(function (resolve) {
+      var t0 = Date.now();
+      (function tick() {
+        if (riskGraceOver || Date.now() - t0 >= (timeout || 6000)) return resolve(status().risks);
+        setTimeout(tick, 50);
+      })();
+    });
   }
 
   // ── 日志 ──
@@ -816,6 +835,7 @@ var TITLE = QS.get('title') || '预览台';
   frame.style.height = init.h + 'px';
   renderButtons();
   renderChecklist();
+  renderRiskHint();
   setTouch(store(TOUCH_KEY) === '1');
   fit();
   var readyPromise = new Promise(function (resolve) {
@@ -848,6 +868,7 @@ var TITLE = QS.get('title') || '预览台';
     logs: function () { return logs.slice(); },
     clearLogs: clearLogs,
     risks: function () { return status().risks; },
+    waitRisks: waitRisks,
     checklist: checklist,
     check: check,
     resetChecklist: resetChecklist,

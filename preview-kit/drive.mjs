@@ -126,11 +126,8 @@ export async function open(origin, opts = {}) {
     /** 日志（本次加载以来）。from = 上次拿到的条数，只取之后新增的 */
     logs: (opts = {}) => call('logs').then(all => (opts && opts.from ? all.slice(opts.from) : all)),
     clearLogs: () => call('clearLogs'),
-    /** 自动检出的真机风险。探针在页面加载 3 秒后才下结论（给「资产加载完才绑定输入」的页面留时间），这里等它下完再读 */
-    risks: async () => {
-      await frame().waitForFunction(() => !!(window.__DEV_INFO && window.__DEV_INFO.risksDone && window.__DEV_INFO.risksDone()), null, { timeout: 6000 }).catch(() => {})
-      return call('risks')
-    },
+    /** 自动检出的真机风险。探针在页面加载 3 秒后才下结论（给「资产加载完才绑定输入」的页面留时间），这里等预览台收到结论再读 */
+    risks: () => call('waitRisks'),
     checklist: () => call('checklist'),
     check: (id, on = true) => call('check', id, on),
     resetChecklist: () => call('resetChecklist'),
