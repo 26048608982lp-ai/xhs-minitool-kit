@@ -33,7 +33,7 @@ function usage() {
 }
 
 const num = (v, dflt) => (v === undefined ? dflt : Number(v))
-const numOr = v => (typeof v === 'string' && v !== '' && isFinite(Number(v)) && String(Number(v)) === v.trim() ? Number(v) : v)
+const numOr = v => (typeof v === 'string' && v.trim() !== '' && isFinite(Number(v)) ? Number(v) : v)
 
 function command() {
   const { values: v, positionals: a } = parseArgs({
