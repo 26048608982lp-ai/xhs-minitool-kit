@@ -68,12 +68,12 @@ export async function open(origin, opts = {}) {
   }
   if (!alive) {
     await browser.close().catch(() => {})
-    throw new Error('预览壳没有加载出来（window.PreviewKit 不存在）：' + url + (why ? '\n  ' + why : ''))
+    throw new Error('预览台没有加载出来（window.PreviewKit 不存在）：' + url + (why ? '\n  ' + why : ''))
   }
   const call = (method, ...args) => page.evaluate(({ method, args }) => window.PreviewKit[method](...args), { method, args })
   const frame = () => {
     const f = page.frames().find(x => /game-dev\.html/.test(x.url()))
-    if (!f) throw new Error('壳里找不到游戏页面（iframe 的 /game-dev.html）')
+    if (!f) throw new Error('预览台里找不到页面（iframe 的 /game-dev.html）')
     return f
   }
   const fileShot = async (method, file) => {

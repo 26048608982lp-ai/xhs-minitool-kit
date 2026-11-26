@@ -3,7 +3,7 @@
 //       safeBottom 底部 home 条/手势条高，note 该档的取值来源（悬停提示用）。
 // ⚠️ 除 note 另有说明的以外，menuBottom 与各档 statusBar/safeBottom 都是保守估计值，不是实测——
 //    真机上拿到 getWindowInfo 真值后回填本表（壳也支持"自定义"档随时校准）。
-// 顺序即按钮顺序。前 6 档的位置不要动：默认档取第 3 个（iPhone X），已存的档位与验收脚本按它取值。
+// 顺序即按钮顺序。前 6 档的位置不要动：默认档取第 3 个，各项目的验收脚本按名字和位置取值。
 window.__DEV_PROFILES = [
   { id: 'android-small',   name: 'Android 小屏',  w: 320, h: 569, dpr: 2,   statusBar: 24, menuBottom: 68, safeBottom: 0  },
   { id: 'iphone-classic',  name: 'iPhone 8',      w: 375, h: 667, dpr: 2,   statusBar: 20, menuBottom: 64, safeBottom: 0  },

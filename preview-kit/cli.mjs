@@ -1,5 +1,5 @@
 // cli.mjs — preview-kit 命令行：一条命令调用一项预览壳的能力，结果输出 JSON（给人和 AI 的一次性调用）。
-// 能力与 drive.mjs 的方法同名；结果里 ok 为 false 时退出码为 1，出错为 2。
+// 能力对应 drive.mjs 的方法（多词方法名在这里写成短横线小写，如 clearStorage → clear-storage）；结果里 ok 为 false 时退出码为 1，出错为 2。
 // 用法：node preview-kit/cli.mjs <能力> [参数] (--origin <预览服务地址> | --root <项目目录>)
 //   连已在跑的服务用 --origin（项目 node dev.mjs 后终端里打印的地址）；用 --root 则临时起一个，命令结束即关。
 // 能力：
