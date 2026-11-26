@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { startServer } from './serve.mjs'
-import { launch } from './drive.mjs'
+import { launch, open } from './drive.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -148,7 +148,13 @@ try {
   await pv.evaluate(() => { new window.Audio() }) // 桌面上能响、真机上不出声的写法
   let risks = await pv.risks()
   check('页面用了 new Audio() → 报出 audio 风险', risks.some(r => r.id === 'audio' && /decodeAudioData/.test(r.text)), JSON.stringify(risks))
+  const sub = await pv.evaluate(() => { const A = window.Audio; class X extends A {}; const x = new X(); return { isX: x instanceof X, tag: x.tagName } })
+  check('探针替换 Audio 后，子类的实例仍属于子类，直接 new 也照常得到 audio 元素', sub.isX === true && sub.tag === 'AUDIO', JSON.stringify(sub))
   check('自动检出也在「真机」tab 的徽标上计数', /badge warn">1</.test(await pv.page.evaluate(() => document.getElementById('tab-device').innerHTML)), '')
+  await pv.clearLogs()
+  await pv.evaluate(() => { for (let i = 0; i < 100; i++) console.log('flood ' + i) })
+  const flood = await pv.logs()
+  check('log 限流：一秒内 100 条 log 只转发 30 条，外加一条提示', flood.filter(l => /^flood /.test(l.text)).length === 30 && flood.filter(l => /log 过密/.test(l.text)).length === 1, String(flood.length))
   await pv.reload()
   check('重载后日志与自动检出从零开始', (await pv.logs()).length === 1 && (await pv.risks()).length === 0, JSON.stringify(await pv.logs()))
 
@@ -183,7 +189,16 @@ try {
   check('matrix：逐档切过去截图并带回读',
     mx.length === 2 && mx.every(m => m.ok) && mx[0].width === 1170 && mx[1].width === 1236 && mx[1].height === 2745, JSON.stringify(mx))
   const f = await pv.fps(800)
-  check('fps：采样到帧', f.frames > 10 && f.fps > 0 && f.ms >= 800, JSON.stringify(f))
+  check('fps：采样到帧', f.frames > 10 && f.fps > 0 && f.ms >= 800 && f.timedOut === false, JSON.stringify(f))
+  // 页面不出帧（标签页在后台）时 rAF 不触发：采样必须到点返回，不能让调用方一直等
+  await pv.page.evaluate(() => { window.__rafOrig = window.requestAnimationFrame; window.requestAnimationFrame = function () { return 0 } })
+  const tFps = Date.now()
+  const stalled = await pv.fps(300)
+  await pv.page.evaluate(() => { window.requestAnimationFrame = window.__rafOrig })
+  check('页面不出帧时 fps() 到点返回并标 timedOut', stalled.timedOut === true && stalled.frames === 0 && Date.now() - tFps < 6000, JSON.stringify(stalled))
+  let openErr = null
+  try { await open('http://127.0.0.1:1') } catch (e) { openErr = e }
+  check('连不上的地址：open() 报错返回，不挂住', !!openErr, String(openErr).slice(0, 120))
   const shellShot = await pv.shellShot(path.join(OUT, 'shell.png'))
   check('shellShot：整壳 1280×1000', shellShot.width === 1280 && shellShot.height === 1000 && exists(shellShot.path), JSON.stringify(shellShot))
   const frameShot = await pv.frameShot(path.join(OUT, 'frame.png'))
@@ -207,8 +222,23 @@ try {
     check('只注册了 mousedown → 报出 input 风险，并说明真机上会点不动', fr.length === 1 && fr[0].id === 'input' && /点不动/.test(fr[0].text), JSON.stringify(fr))
     const early = await fx.reload()
     const snap = await fx.call('risks') // 不等结论直接读壳里的快照：重载后要等 3 秒宽限期满才会再报
-    check('重载后 3 秒宽限期内快照为空（驱动库的 risks() 会替调用方等过宽限期）', early.ok && snap.length === 0, JSON.stringify(snap))
-    check('驱动库 risks() 等到结论', (await fx.risks()).length === 1, '')
+    check('重载后 3 秒宽限期内快照为空，status 里 riskGraceOver 为 false', early.ok && snap.length === 0 && early.riskGraceOver === false, JSON.stringify({ snap, grace: early.riskGraceOver }))
+    const late = await fx.risks()
+    check('驱动库 risks() 等到预览台收到宽限期结束的通知，再给结论', late.length === 1 && (await fx.status()).riskGraceOver === true, JSON.stringify(late))
+    // 观察者污染测量：Playwright 驱动页面时会注入自己的一整套输入监听（含 touchstart）。照它的做法手动注入一遍，
+    // 「只监听鼠标」的结论不能因此翻转，也不能把已经报出的风险撤回
+    await fx.evaluate(() => {
+      const noop = () => {}
+      window.addEventListener('__playwright_global_listeners_check__', noop)
+      for (const t of ['mousemove', 'pointerdown', 'pointerup', 'touchstart', 'touchend', 'touchcancel', 'mousedown', 'mouseup', 'click']) window.addEventListener(t, noop)
+    })
+    await fx.page.waitForTimeout(600) // 探针在监听注册后 250ms 会重判一次
+    const afterInject = await fx.call('risks')
+    check('驱动工具自己注入的触摸监听不算数：结论不被翻转、不被撤回', afterInject.length === 1 && afterInject[0].id === 'input', JSON.stringify(afterInject))
+    // 页面自己补上触摸监听后，风险应当撤销
+    await fx.evaluate(() => { document.getElementById('gameCanvas').addEventListener('touchstart', function () {}) })
+    await fx.page.waitForTimeout(600)
+    check('页面自己注册了触摸监听 → 风险撤销', (await fx.call('risks')).length === 0, JSON.stringify(await fx.call('risks')))
   } finally { await fx.close() }
 
   section('③ 命令行')
@@ -226,6 +256,21 @@ try {
   check('shot --profile --wait --out：按档位出图', shotCli.status === 0 && shotJson.width === 1170 && exists(shotJson.path), shotCli.stderr.slice(0, 200))
   const bad = await cli('profile', 'nope', '--origin', pv.origin)
   check('不存在的档位：退出码 2，错误进 stderr', bad.status === 2 && /没有这个档位/.test(bad.stderr), `status=${bad.status} ${bad.stderr.slice(0, 120)}`)
+  const setCli = await cli('set', 'speed', '6.0', '--origin', pv.origin)
+  const setJson = setCli.status === 0 ? JSON.parse(setCli.stdout) : {}
+  check('set speed 6.0：按数字 6 传给页面并生效', setCli.status === 0 && setJson.value === 6 && setJson.applied === true, setCli.stdout.slice(0, 160))
+  // 防漂移：--help 头注里列的命令，和 switch 里实现的命令，必须一一对应（命令之间用「 | 」分隔；on|off 这种不带空格的不算）
+  const cliSrc = fs.readFileSync(path.join(HERE, 'cli.mjs'), 'utf8')
+  const listed = new Set()
+  for (const line of cliSrc.slice(cliSrc.indexOf('// 能力：'), cliSrc.indexOf('// 截图类命令的三个可选项')).split('\n')) {
+    for (const seg of line.replace(/^\/\/\s*/, '').split(' | ')) {
+      const word = seg.trim().split(/\s/)[0]
+      if (/^[a-z][a-z-]*$/.test(word)) listed.add(word)
+    }
+  }
+  const implemented = new Set([...cliSrc.matchAll(/case '([a-z-]+)':/g)].map(m => m[1]))
+  const missing = [...listed].filter(c => !implemented.has(c)).concat([...implemented].filter(c => !listed.has(c)))
+  check('--help 列出的命令与实际实现一一对应', listed.size > 10 && missing.length === 0, `不一致：${missing.join(' / ') || '无'}（列 ${listed.size} 个，实现 ${implemented.size} 个）`)
   const run = await cli('run', '--origin', pv.origin, '--steps', JSON.stringify([['profile', 'iphone-x'], ['touch', true], ['tap', 187, 744], ['logs']]))
   const runJson = run.status === 0 ? JSON.parse(run.stdout) : []
   check('run --steps：多步一次做完，点击后立刻读日志就有 error',
