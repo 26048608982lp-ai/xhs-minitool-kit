@@ -137,16 +137,20 @@
       var orig = console[level];
       if (typeof orig !== 'function') return;
       console[level] = function () {
-        var text = Array.prototype.map.call(arguments, fmtArg).join(' ');
-        if (level !== 'log') {
-          post('log', { level: level, text: text.slice(0, 600) });
-        } else {
-          // log 级限流：逐帧打印的页面不至于把壳刷爆（error / warn 不限）
+        if (level === 'log') {
+          // log 级限流：逐帧打印的页面不至于把预览台刷爆（error / warn 不限）。先限流再格式化——大对象 JSON 化本身就贵
           var now = Date.now();
           if (now - logWindowStart >= 1000) { logWindowStart = now; logCount = 0; }
-          if (logCount < LOG_PER_SEC) { logCount++; post('log', { level: level, text: text.slice(0, 600) }); }
-          else if (logCount === LOG_PER_SEC) { logCount++; post('log', { level: level, text: '（log 过密，这一秒剩下的不显示）' }); }
+          if (logCount > LOG_PER_SEC) return orig.apply(console, arguments);
+          logCount++;
+          if (logCount === LOG_PER_SEC + 1) {
+            post('log', { level: 'log', text: '（log 过密，这一秒剩下的不显示）' });
+          } else {
+            post('log', { level: 'log', text: Array.prototype.map.call(arguments, fmtArg).join(' ').slice(0, 600) });
+          }
+          return orig.apply(console, arguments);
         }
+        post('log', { level: level, text: Array.prototype.map.call(arguments, fmtArg).join(' ').slice(0, 600) });
         return orig.apply(console, arguments);
       };
     });
