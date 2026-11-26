@@ -74,6 +74,31 @@ node preview-kit/serve.mjs example
 - 用 `serve.mjs` 起服务，映射已内置：`node preview-kit/serve.mjs <项目目录>`；
 - 用项目自己的开发服务：加一条映射，把 `/_kit/` 开头的路径指向本仓库根目录（写法见 `serve.mjs` 的请求处理），再把浏览器打开到 `/_kit/preview-kit/dev.html?title=<显示名>&game=<项目id>`。
 
+### 一键开发 `startDev()`（可选）
+
+项目带构建链的（`build.mjs` + esbuild），在根目录写一个几行的 `dev.mjs` 调用 `startDev()`，`node dev.mjs` 一条命令做完「构建 → esbuild watch → 起服务 → 打开浏览器」，`Ctrl+C` 全部退出。启动逻辑只此一份，各项目的 `dev.mjs` 只留自己的配置：
+
+```js
+// dev.mjs
+import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const KIT_ROOT = '本仓库的检出位置'
+const { startDev } = await import(pathToFileURL(path.join(KIT_ROOT, 'preview-kit/serve.mjs')).href)
+
+const server = await startDev({
+  root: path.dirname(fileURLToPath(import.meta.url)),
+  port: Number(process.env.DEV_PORT) || 8140,   // 被占自动顺延，启动信息里会说明
+  game: 'my-game',                              // 项目 id：/healthz 的 project、截图文件名前缀
+  title: '我的游戏',
+  watch: { entry: 'src/main.js', outfile: 'js/bundle-dev.js' },
+})
+```
+
+入口页不想落盘的（比如 `index.html` 本身是构建产物），给 `entryTransform(html)`：`/game-dev.html` 改为每次请求现拼——函数拿到入口页内容，返回替换后的开发入口 HTML，返回空串视为改写失败（服务回 500）。
+
+`node dev.mjs --no-open` 只起服务不开浏览器（无人值守跑回归时用）。`/healthz` 返回项目名、端口、进程号和版本，验证脚本据此确认「这个端口跑的是哪个项目」，不必写死端口。
+
 ### 2. 调参桥（可选）
 
 页面监听来自预览台的消息，收到 `state.get` 时回一份参数声明，预览台按声明画出滑杆：
@@ -202,7 +227,7 @@ node preview-kit/cli.mjs checklist --root example
 node preview-kit/selftest.mjs
 ```
 
-它用驱动库把每项能力在示例项目上跑一遍，共 70 项断言，覆盖启动器、预览台、自动检出的夹具和命令行。自测本身做过变异验证：把日志改回异步投递、去掉首帧就绪判定、让触摸模拟失效、让自动检出失效，四种改法都有对应的断言变红。
+它用驱动库把每项能力在示例项目上跑一遍，共 81 项断言，覆盖启动器（含 `startDev` 与拼接式入口）、预览台、自动检出的夹具和命令行。自测本身做过变异验证：把日志改回异步投递、去掉首帧就绪判定、让触摸模拟失效、让自动检出失效，四种改法都有对应的断言变红。
 
 自测和驱动库需要 Playwright，仓库不自带。三种准备方式：
 
@@ -217,7 +242,7 @@ node preview-kit/selftest.mjs
 | 文件 | 作用 | 依赖 |
 |---|---|---|
 | `dev.html`、`shell.js`、`profiles.js`、`inject.js` | 预览台本体，在浏览器里运行 | 无 |
-| `serve.mjs` | 本地启动器：静态服务、`/_kit/` 映射、`/healthz`、端口顺延 | Node 18+ |
+| `serve.mjs` | 本地启动器：静态服务、`/_kit/` 映射、`/healthz`、端口顺延；导出 `startServer()` / `startDev()`（一键开发） | Node 18+ |
 | `drive.mjs`、`cli.mjs` | 驱动库与命令行 | Playwright |
 | `selftest.mjs`、`selftest/fixtures/` | 自测与夹具 | Playwright |
 | `package.json` | 版本号，`/healthz` 会报 | 无 |

@@ -1,6 +1,6 @@
 {
   "name": "xhs-minitool-preview-kit",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "private": true,
   "description": "小红书小工具本地预览台：机型档位模拟 + 安全区遮挡 + 调参桥 + 数值面板 + 真机核对清单",
   "engines": { "node": ">=18" }

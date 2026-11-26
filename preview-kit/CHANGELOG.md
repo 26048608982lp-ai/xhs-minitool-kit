@@ -2,6 +2,15 @@
 
 本文件记录 preview-kit（预览台）的版本变化，新版本在前。
 
+## [4.1.0] — 2026-11-26
+
+### 新增
+
+- **一键开发 `startDev()`**：`serve.mjs` 新增导出。「构建（根目录有 `build.mjs` 就先跑一次）→ esbuild watch → 起预览服务 → 打开浏览器」一条命令做完，`Ctrl+C` 全部退出，返回值带 `stop()`。各项目的 `dev.mjs` 从此只写几行配置，启动逻辑只此一份（已迁移 10 个项目：9 个游戏加 1 个工具页，最长的一份启动代码从 88 行收敛到 31 行）。
+- **拼接式入口 `entryTransform`**：`startServer()` / `startDev()` 收 `entryTransform(html)` 后，`/game-dev.html` 不再要求是文件，而是每次请求现拼——入口页是构建产物的项目（如工具类）用它把 release 引用替换成预览台前置注入加 dev 产物，不留副本。返回空串或抛异常时回 500 并带原因。
+- **`open` 选项**：起好后自动打开浏览器；环境变量 `CI` 存在或 `startDev` 的命令行带 `--no-open` 时不打开（无人值守跑回归用）。
+- 自测补到 81 项：`startDev` / `entryTransform` / `open` 各路径（新夹具 `selftest/fixtures/injected-entry/`）。
+
 ## [4.0.0] — 2026-11-26
 
 ### 新增
