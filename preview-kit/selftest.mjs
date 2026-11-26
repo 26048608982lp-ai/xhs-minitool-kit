@@ -1,7 +1,7 @@
 // selftest.mjs — preview-kit 自测：用驱动库把壳的每项能力在示例项目上跑一遍，核对返回值。
 // 改过壳（dev.html / shell.js / inject.js / profiles.js）或驱动（serve / drive / cli）之后先跑它，全绿再跑各项目的 devcheck：
 //   node preview-kit/selftest.mjs
-// 三段：① 启动器 serve.mjs ② 壳 + example 的全部能力（含自动检出的夹具）③ 命令行。
+// 三段：① 启动器 serve.mjs（含 startDev / 拼接式入口）② 壳 + example 的全部能力（含自动检出的夹具）③ 命令行。
 // Playwright 的查找方式见 _pw.mjs 头注。有失败时退出码为 1。
 import fs from 'node:fs'
 import http from 'node:http'
@@ -10,7 +10,7 @@ import path from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { startServer } from './serve.mjs'
+import { startServer, startDev } from './serve.mjs'
 import { launch, open } from './drive.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -19,6 +19,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url))
 const KIT_ROOT = path.resolve(HERE, '..')
 const EXAMPLE = path.join(KIT_ROOT, 'example')
 const FIXTURE_MOUSE_ONLY = path.join(HERE, 'selftest', 'fixtures', 'mouse-only')
+const FIXTURE_ENTRY = path.join(HERE, 'selftest', 'fixtures', 'injected-entry')
 const OUT = path.join(HERE, 'selftest', 'out')
 
 let pass = 0, fail = 0
@@ -77,6 +78,48 @@ section('① 启动器 serve.mjs')
   try { await startServer({ root: path.join(KIT_ROOT, 'docs'), port: 0 }) } catch (e) { threw = e }
   check('根目录没有 game-dev.html → 明确报错', !!threw && /game-dev\.html/.test(threw.message), String(threw && threw.message))
   await Promise.all([a, b, zero].map(s => s.close()))
+}
+
+// ───────────────────────── ①b 一键开发 startDev 与拼接式入口 ─────────────────────────
+section('①b 一键开发 startDev 与拼接式入口')
+// 夹具没有 game-dev.html，index.html 是「构建产物」：入口由 entryTransform 现拼（工具类项目的接法，如 hamassistant）
+const asDevEntry = html => {
+  const out = html.replace('<script src="./js/bundle.js"></script>',
+    '<script src="/_kit/preview-kit/profiles.js"></script><script src="./js/bundle-dev.js"></script>')
+  return out === html ? '' : out
+}
+{
+  fs.rmSync(path.join(FIXTURE_ENTRY, 'built.txt'), { force: true }) // 上次跑到一半留下的不算数
+  const d = await startDev({ root: EXAMPLE, port: 0, open: false })
+  const h = JSON.parse((await get(d.origin, '/healthz')).body)
+  check('startDev：服务起来，/healthz 报项目名', h.ok && h.project === 'example', JSON.stringify(h))
+  check('没有 build.mjs 就不跑构建；返回值带 stop()', typeof d.stop === 'function' && !fs.existsSync(path.join(EXAMPLE, 'built.txt')), '')
+  await d.stop()
+  check('stop() 后端口释放', await new Promise(r => { const q = http.request({ host: '127.0.0.1', port: d.port, path: '/healthz' }, () => r(false)); q.on('error', () => r(true)); q.end() }), `端口 ${d.port} 还在`)
+
+  const dev = await startDev({ root: FIXTURE_ENTRY, port: 0, open: false, entryTransform: asDevEntry })
+  check('默认先跑一次 node build.mjs（夹具写出 built.txt）', fs.existsSync(path.join(FIXTURE_ENTRY, 'built.txt')), '')
+  const entry = await get(dev.origin, '/game-dev.html')
+  check('入口是现拼的开发页：预览台脚本进来了，release 引用换掉了',
+    entry.status === 200 && /text\/html/.test(entry.type) && /preview-kit\/profiles\.js/.test(entry.body) && /bundle-dev\.js/.test(entry.body) && !/bundle\.js"/.test(entry.body), `${entry.status} ${entry.body.slice(0, 80)}`)
+  check('/ 与 /game-dev.html 是同一个现拼入口', (await get(dev.origin, '/')).body === entry.body, '')
+  check('其它文件照常静态服务', (await get(dev.origin, '/js/bundle.js')).status === 200, '')
+  await dev.stop()
+  fs.rmSync(path.join(FIXTURE_ENTRY, 'built.txt'), { force: true })
+  const dev2 = await startDev({ root: FIXTURE_ENTRY, port: 0, open: false, build: false, entryTransform: asDevEntry })
+  check('build: false 时不跑构建', !fs.existsSync(path.join(FIXTURE_ENTRY, 'built.txt')), '')
+  await dev2.stop()
+
+  const s1 = await startServer({ root: FIXTURE_ENTRY, port: 0, entryTransform: () => '' })
+  check('改写没命中（返回空串）→ 500', (await get(s1.origin, '/game-dev.html')).status === 500, '')
+  await s1.close()
+  const s2 = await startServer({ root: FIXTURE_ENTRY, port: 0, entryTransform: () => { throw new Error('boom') } })
+  check('改写抛异常 → 500，带原因', (await get(s2.origin, '/game-dev.html')).status === 500 && /boom/.test((await get(s2.origin, '/game-dev.html')).body), '')
+  await s2.close()
+  fs.mkdirSync(path.join(FIXTURE_ENTRY, 'noindex'), { recursive: true })
+  const s3 = await startServer({ root: path.join(FIXTURE_ENTRY, 'noindex'), port: 0, entryTransform: asDevEntry })
+  check('index.html 不存在 → 404', (await get(s3.origin, '/game-dev.html')).status === 404, '')
+  await s3.close()
 }
 
 // ───────────────────────── ② 壳 + 示例项目 ─────────────────────────

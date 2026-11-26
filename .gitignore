@@ -5,3 +5,5 @@ verify-out/
 preview-kit/local.config.mjs
 # preview-kit 自测的截图产物
 preview-kit/selftest/out/
+# preview-kit 自测的 startDev 夹具跑构建时留下的产物
+preview-kit/selftest/fixtures/injected-entry/built.txt
