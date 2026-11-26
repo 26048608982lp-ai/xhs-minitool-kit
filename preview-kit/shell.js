@@ -248,19 +248,26 @@ var TITLE = QS.get('title') || '预览台';
   }
 
   // ── 性能/FPS：壳侧 rAF 采样——同源 iframe 与父页面同主线程同渲染管线，掉帧一致 ──
+  // 标签页不出帧（被切到后台）时 rAF 不触发：到点也返回，fps 记 0 并标 timedOut，不让调用方无限等
   function sampleFps(ms) {
     return new Promise(function (resolve) {
-      var t0 = 0, last = 0, frames = 0, worst = 0, dropped = 0, limit = ms || 2000;
+      var t0 = 0, last = 0, frames = 0, worst = 0, dropped = 0, limit = ms || 2000, done = false;
+      var guard = setTimeout(function () { finish(true); }, limit + 1500);
+      function finish(timedOut) {
+        if (done) return;
+        done = true;
+        clearTimeout(guard);
+        resolve({ fps: t0 ? Math.round(frames * 1000 / (last - t0)) : 0, frames: frames, ms: t0 ? Math.round(last - t0) : 0,
+          worstMs: Math.round(worst), dropped: dropped, timedOut: !!timedOut });
+      }
       function tick(ts) {
+        if (done) return;
         if (!t0) { t0 = ts; last = ts; return requestAnimationFrame(tick); }
         var dt = ts - last;
         last = ts; frames++;
         if (dt > worst) worst = dt;
         if (dt > 25) dropped++; // 一帧超过 25ms（不到 40fps）算掉帧
-        if (ts - t0 >= limit) {
-          return resolve({ fps: Math.round(frames * 1000 / (ts - t0)), frames: frames, ms: Math.round(ts - t0),
-            worstMs: Math.round(worst), dropped: dropped });
-        }
+        if (ts - t0 >= limit) return finish(false);
         requestAnimationFrame(tick);
       }
       requestAnimationFrame(tick);
