@@ -1,9 +1,11 @@
 <!DOCTYPE html>
-<!-- dev.html — 预览壳 v2 真源版（preview-kit 单份参数化；业务仓经 dev.mjs 的 /_kit/ 映射直读本文件，无副本）
-     参数化：URL query ?title=<品牌名>&game=<id>（title 填充标题与顶栏品牌，game 用于截图文件名）
-     路径约定：本文件由业务仓 dev.mjs 静态服务挂在 /_kit/ 下 → 同目录资源相对路径可达（profiles/shell/vendor）；
-              游戏/工具本体与 config 在业务仓 serve 根 → 用绝对路径 /game-dev.html、/config/
-     预留：素材（ark-image 生图）/ 关卡（level-forge）/ 经济（simulate-economy）/ 清存档 / 性能 面板位已留
+<!-- dev.html — 预览壳 v4 真源版（preview-kit 单份参数化；项目经 dev.mjs 或 serve.mjs 的 /_kit/ 映射直读本文件，无副本）
+     参数化：URL query ?title=<品牌名>&game=<id>（title 填充标题与顶栏品牌；game 用于截图文件名前缀与核对清单存档）
+     路径约定：本文件挂在 /_kit/preview-kit/ 下 → 同目录资源相对路径可达（profiles/shell/vendor）；
+              游戏/工具本体与 config 在项目 serve 根 → 用绝对路径 /game-dev.html、/config/
+     能验：窗口尺寸 / DPR / 安全区（状态栏+原生按钮、home 条）/ 调参 / 数值面板 / 控制台报错 / 触摸事件路径
+     验不了：音频、包内图片、GPU 绘制细节、性能、真实的触摸分发——见右侧「真机」面板
+     iframe 的 src 由 shell.js 在写完档位与开关状态之后才设置，保证 inject.js 读到的是本次的选择
      工具类（无 canvas DOM 页面）兼容：截图自动走 html2canvas 懒加载分支（见 shell.js shot()） -->
 <html lang="zh-CN">
 <head>
@@ -20,6 +22,9 @@
     button:hover:not(:disabled) { background: #3a3d47; }
     button.active { background: #2b5fb0; border-color: #4a7fd4; }
     button:disabled { opacity: .35; cursor: not-allowed; }
+    .badge { display: inline-block; min-width: 16px; padding: 0 5px; margin-left: 4px; border-radius: 8px; font-size: 11px; line-height: 16px; text-align: center; color: #fff; }
+    .badge.err { background: #d93025; }
+    .badge.warn { background: #b06000; }
 
     /* ── 顶栏通栏 ── */
     header { padding: 8px 14px; background: #14151a; border-bottom: 1px solid #2c2e36; flex: none; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -63,7 +68,9 @@
     .card output { color: #e8b74a; }
     .diff-row button { margin-right: 4px; margin-bottom: 4px; }
     .card .note { opacity: .5; font-size: 11px; margin-top: 6px; }
+    .card .note b { opacity: 1; }
     .card .wide { width: 100%; margin-top: 8px; padding: 5px; }
+    .card .cnt { color: #6a6d78; font-weight: 400; margin-left: 4px; }
     /* config 数值面板（摘要卡=关键参数默认视图；全量树折叠降级） */
     #cfg-summary { margin-bottom: 10px; }
     #cfg-summary .sum-row { display: flex; align-items: baseline; gap: 6px; padding: 4px 0; border-bottom: 1px solid #26282f; font-size: 12px; }
@@ -82,6 +89,25 @@
     .cfg-table td.p { color: #8ab4f8; word-break: break-all; }
     .cfg-table td.v { color: #e8b74a; word-break: break-all; }
     .cfg-empty { color: #6a6d78; font-size: 12px; }
+    /* 真机面板：自动检出 + 核对清单 */
+    .risk { color: #ffd180; font-size: 12px; padding: 4px 0; }
+    #cl-list { list-style: none; margin: 0; padding: 0; }
+    #cl-list li { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0; border-top: 1px solid #26282f; cursor: pointer; }
+    #cl-list li:first-child { border-top: none; }
+    #cl-list li input { margin-top: 2px; flex: none; }
+    #cl-list li span { font-size: 12px; color: #d8dae0; }
+    #cl-list li.done span { color: #6a6d78; text-decoration: line-through; }
+    .cl-actions { display: flex; gap: 6px; margin-top: 8px; }
+    #cl-text { width: 100%; height: 110px; margin-top: 8px; background: #14151a; color: #e8e8e8; border: 1px solid #3a3d47; border-radius: 6px; font: 11px/1.5 Consolas, monospace; padding: 6px; }
+    /* 日志面板 */
+    .log-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+    .log-actions .note { opacity: .5; font-size: 11px; }
+    #log-list { list-style: none; margin: 0; padding: 0; font: 11px/1.5 Consolas, monospace; }
+    #log-list li { padding: 4px 6px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; margin-bottom: 2px; background: #1e1f24; }
+    #log-list li.error { color: #ff8a80; background: rgba(217,48,37,.14); }
+    #log-list li.warn { color: #ffd180; background: rgba(176,96,0,.14); }
+    #log-list li.log { color: #9a9da8; }
+    #log-list li .t { color: #6a6d78; margin-right: 6px; }
   </style>
 </head>
 <body>
@@ -90,11 +116,12 @@
   <span class="sep"></span>
   <div class="row" id="profiles" style="display:flex;gap:6px;flex-wrap:wrap"></div>
   <button id="btn-custom">自定义…</button>
+  <button id="btn-touch" title="触摸模拟：把鼠标操作转成 touchstart / touchmove / touchend 派发给页面，走它的触摸分支（与真机同路）。默认关；开着时鼠标事件不再到达页面">触摸 关</button>
   <span id="zoom-label">100%</span>
   <span class="spacer"></span>
   <button id="btn-reload">重载</button>
   <button id="btn-shot" title="截取游戏画面（原始分辨率 PNG 下载；DOM 工具自动走 html2canvas）">截图</button>
-  <button id="btn-clear" title="清空游戏 localStorage 存档与 sessionStorage（保留壳的档位选择 __dev_profile）并重载">清存档</button>
+  <button id="btn-clear" title="清空游戏 localStorage 存档与 sessionStorage（保留壳自己的设置）并重载">清存档</button>
   <button id="btn-perf" title="FPS 采样开关（壳侧 rAF；同源 iframe 与父页面同主线程，掉帧一致）">性能</button>
 </header>
 
@@ -112,7 +139,7 @@
   <section id="stage">
     <div id="frame-wrap">
       <div id="holder">
-        <div class="phone"><iframe id="frame" src="/game-dev.html" title="game"></iframe></div>
+        <div class="phone"><iframe id="frame" title="game"></iframe></div>
       </div>
     </div>
     <div id="statusbar">载入中…</div>
@@ -122,9 +149,8 @@
     <nav id="tabs">
       <button data-tab="tuning" class="active">调参</button>
       <button data-tab="config">数值</button>
-      <button disabled title="预留：AI 素材生成（ark-image 面板位）">素材</button>
-      <button disabled title="预留：关卡种子编辑（level-forge 面板位）">关卡</button>
-      <button disabled title="预留：经济模拟可视化（simulate-economy 面板位）">经济</button>
+      <button data-tab="device" id="tab-device">真机</button>
+      <button data-tab="log" id="tab-log">日志</button>
     </nav>
     <div class="panel" id="panel-tuning">
       <!-- 固定 UI：经营类三游戏（tuning.js 旧协议，回执无 params） -->
@@ -152,7 +178,7 @@
           <div class="note">调参存 sessionStorage（__dev_tuning），reload 后仍生效；不进 zip</div>
         </div>
       </div>
-      <!-- 动态 UI：调参协议 v2（state.info 回执带 params 声明数组，壳按声明渲染；brickout 首个消费者） -->
+      <!-- 动态 UI：调参协议 v2（state.info 回执带 params 声明数组，壳按声明渲染） -->
       <div id="tun-dynamic" hidden></div>
     </div>
     <div class="panel" id="panel-config" hidden>
@@ -161,6 +187,30 @@
       <details id="cfg-full"><summary style="cursor:pointer;color:#9a9da8;font-size:12px;margin-bottom:8px">完整配置树（全量，折叠）</summary>
         <div id="cfg-list"><div class="cfg-empty">载入中…</div></div>
       </details>
+    </div>
+    <div class="panel" id="panel-device" hidden>
+      <div class="card">
+        <h3>预览台验不了这些</h3>
+        <div class="note">预览台只模拟窗口尺寸与安全区，跑在桌面浏览器里。音频、包内图片、GPU 绘制细节、性能、真实的触摸分发，只有真机说了算。<b>预览台里全绿 ≠ 可送审。</b>出预览码后逐项操作，再做勾选。</div>
+      </div>
+      <div class="card">
+        <h3>自动检出</h3>
+        <div id="risk-list"><div class="cfg-empty" id="risk-none">页面加载 3 秒后检查两类写法：音频 API、输入事件监听。暂无命中。</div></div>
+      </div>
+      <div class="card">
+        <h3>真机核对清单<span class="cnt" id="cl-count"></span></h3>
+        <ul id="cl-list"></ul>
+        <div class="cl-actions">
+          <button id="cl-copy">复制汇报文本</button>
+          <button id="cl-reset">清空勾选</button>
+        </div>
+        <textarea id="cl-text" hidden readonly></textarea>
+        <div class="note">勾选状态按项目存在本机浏览器里；出了新版本先「清空勾选」再重勾</div>
+      </div>
+    </div>
+    <div class="panel" id="panel-log" hidden>
+      <div class="log-actions"><span class="note">页面的 console 输出、未捕获错误、未处理的 Promise 拒绝</span><button id="log-clear">清空</button></div>
+      <ol id="log-list"></ol>
     </div>
   </aside>
 </main>
