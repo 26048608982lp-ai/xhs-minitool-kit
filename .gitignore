@@ -1,3 +1,7 @@
 __pycache__/
 verify-out/
 *.zip
+# preview-kit 的本机配置（Playwright 包与浏览器路径），样例见 preview-kit/local.config.example.mjs
+preview-kit/local.config.mjs
+# preview-kit 自测的截图产物
+preview-kit/selftest/out/
