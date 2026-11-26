@@ -67,7 +67,13 @@ function sendFile(res, file) {
     'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream',
     'Cache-Control': 'no-store'
   })
-  fs.createReadStream(file).pipe(res)
+  const stream = fs.createReadStream(file)
+  // 文件读的过程中出问题（正被构建工具改写、刚被删）就收尾——没人接的 error 事件会让整个进程退出
+  stream.on('error', () => {
+    if (!res.headersSent) res.writeHead(500, { 'Cache-Control': 'no-store' })
+    res.end()
+  })
+  stream.pipe(res)
 }
 
 function openBrowser(url) {
