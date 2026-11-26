@@ -1,0 +1,240 @@
+// selftest.mjs — preview-kit 自测：用驱动库把壳的每项能力在示例项目上跑一遍，核对返回值。
+// 改过壳（dev.html / shell.js / inject.js / profiles.js）或驱动（serve / drive / cli）之后先跑它，全绿再跑各项目的 devcheck：
+//   node preview-kit/selftest.mjs
+// 三段：① 启动器 serve.mjs ② 壳 + example 的全部能力（含自动检出的夹具）③ 命令行。
+// Playwright 的查找方式见 _pw.mjs 头注。有失败时退出码为 1。
+import fs from 'node:fs'
+import http from 'node:http'
+import net from 'node:net'
+import path from 'node:path'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+import { startServer } from './serve.mjs'
+import { launch } from './drive.mjs'
+
+const execFileAsync = promisify(execFile)
+
+const HERE = path.dirname(fileURLToPath(import.meta.url))
+const KIT_ROOT = path.resolve(HERE, '..')
+const EXAMPLE = path.join(KIT_ROOT, 'example')
+const FIXTURE_MOUSE_ONLY = path.join(HERE, 'selftest', 'fixtures', 'mouse-only')
+const OUT = path.join(HERE, 'selftest', 'out')
+
+let pass = 0, fail = 0
+function section(title) { console.log('\n== ' + title + ' ==') }
+function check(name, cond, detail) {
+  if (cond) { pass++; console.log('  ✓ ' + name) }
+  else { fail++; console.log('  ✗ ' + name + ' — ' + detail) }
+}
+const freePort = () => new Promise(resolve => {
+  const probe = net.createServer().listen(0, '127.0.0.1', () => {
+    const p = probe.address().port
+    probe.close(() => resolve(p))
+  })
+})
+function get(origin, rawPath) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: new URL(origin).port, path: rawPath }, res => {
+      let body = ''
+      res.on('data', d => { body += d })
+      res.on('end', () => resolve({ status: res.statusCode, type: res.headers['content-type'], body }))
+    })
+    req.on('error', reject)
+    req.end()
+  })
+}
+const pngSize = file => { const b = fs.readFileSync(file); return { width: b.readUInt32BE(16), height: b.readUInt32BE(20) } }
+const exists = file => fs.existsSync(file) && fs.statSync(file).size > 0
+
+fs.rmSync(OUT, { recursive: true, force: true })
+
+// ───────────────────────── ① 启动器 ─────────────────────────
+section('① 启动器 serve.mjs')
+{
+  const base = await freePort()
+  const a = await startServer({ root: EXAMPLE, port: base, title: '示例', game: 'example' })
+  check('首选端口直接可用', a.port === base && a.shifted === false, `port=${a.port} shifted=${a.shifted}`)
+  const h = JSON.parse((await get(a.origin, '/healthz')).body)
+  check('/healthz 带项目指纹（project / port / pid / version）',
+    h.ok === true && h.project === 'example' && h.port === base && h.pid === process.pid && /^\d+\.\d+\.\d+$/.test(h.version), JSON.stringify(h))
+  const shell = await get(a.origin, '/_kit/preview-kit/dev.html')
+  check('/_kit/preview-kit/dev.html 可取', shell.status === 200 && /text\/html/.test(shell.type) && /id="frame"/.test(shell.body), `${shell.status}`)
+  check('/game-dev.html 与 /config/game.json 可取',
+    (await get(a.origin, '/game-dev.html')).status === 200 && JSON.parse((await get(a.origin, '/config/game.json')).body).ball.radius === 24, '')
+  check('/favicon.ico → 204', (await get(a.origin, '/favicon.ico')).status === 204, '')
+  check('越径 /_kit/../README.md → 403', (await get(a.origin, '/_kit/%2e%2e/README.md')).status === 403, '')
+  check('越径 /../preview-kit/serve.mjs → 403（含反斜杠写法）',
+    (await get(a.origin, '/%2e%2e/preview-kit/serve.mjs')).status === 403 && (await get(a.origin, '/..%5cpreview-kit%5cserve.mjs')).status === 403, '')
+  check('畸形 URL → 400，之后服务仍在', (await get(a.origin, '/%E0%A4%A')).status === 400 && (await get(a.origin, '/healthz')).status === 200, '')
+  check('不存在的文件 → 404', (await get(a.origin, '/nope.js')).status === 404, '')
+  const b = await startServer({ root: EXAMPLE, port: base })
+  check(`同端口再起一个 → 顺延到 ${base + 1}`, b.shifted === true && b.port === base + 1, `port=${b.port} shifted=${b.shifted}`)
+  check('顺延实例 /healthz 里的 port 是实际端口', JSON.parse((await get(b.origin, '/healthz')).body).port === base + 1, '')
+  const zero = await startServer({ root: EXAMPLE, port: 0 })
+  check('--port 0 → 系统随机分配，不算顺延', zero.port > 0 && zero.shifted === false, `port=${zero.port} shifted=${zero.shifted}`)
+  let threw = null
+  try { await startServer({ root: path.join(KIT_ROOT, 'docs'), port: 0 }) } catch (e) { threw = e }
+  check('根目录没有 game-dev.html → 明确报错', !!threw && /game-dev\.html/.test(threw.message), String(threw && threw.message))
+  await Promise.all([a, b, zero].map(s => s.close()))
+}
+
+// ───────────────────────── ② 壳 + 示例项目 ─────────────────────────
+section('② 壳 + example：档位与就绪')
+const pv = await launch({ root: EXAMPLE })
+try {
+  // 打开后第一件事就是点击，中间不放任何调用。示例的按钮在首帧绘制时才登记——
+  // 点得到，才说明「就绪」真的包含「页面已画出首帧」。
+  // 按钮中心 = 屏宽 / 2，屏高 − home 条 − 12 − 22。默认档是 iPhone X（375×812，home 条 34）
+  await pv.tap(187.5, 744)
+  const stFirst = await pv.status() // 紧挨着点击读
+  check('打开后立刻点击能打到按钮（就绪 = 页面已画出首帧），日志立刻可读',
+    stFirst.ok && stFirst.logCounts.error === 1, JSON.stringify({ problems: stFirst.problems, logCounts: stFirst.logCounts }))
+
+  const st0 = await pv.status()
+  check('status.ok，回读视口 = 默认档 iPhone X 375×812@3',
+    st0.ok && st0.actual.viewport.w === 375 && st0.actual.viewport.h === 812 && st0.actual.viewport.dpr === 3, JSON.stringify(st0.problems))
+  check('回读的档位期望值：safeTop 96 / safeBottom 34', st0.expected.safeTop === 96 && st0.expected.safeBottom === 34, JSON.stringify(st0.expected))
+  const list = await pv.profiles()
+  // 后面要点的按钮中心随档位的屏高变：从档位数据算，不写死、也不为读坐标多发一次请求
+  const pointOf = id => { const p = list.find(x => x.id === id); return { x: p.w / 2, y: p.h - p.safeBottom - 34 } }
+  const st14 = await pv.profile('iphone-14')
+  check('切 iPhone 14 → ok，回读 390×844@3', st14.ok && st14.actual.viewport.w === 390 && st14.actual.viewport.h === 844, JSON.stringify(st14.problems))
+  const stC = await pv.custom({ w: 360, h: 640, dpr: 2, statusBar: 24, menuBottom: 68, safeBottom: 0 })
+  check('自定义档 360×640@2 → ok', stC.ok && stC.actual.viewport.w === 360 && stC.actual.viewport.h === 640 && stC.actual.viewport.dpr === 2, JSON.stringify(stC.problems))
+  // ok=false 的判定也要验：让页面的探针谎报视口与安全区，壳应当逐项指出对不上
+  await pv.evaluate(() => { window.__DEV_INFO.actual = () => ({ viewport: { w: 1, h: 1, dpr: 1 }, layout: { safeTop: 1, safeBottom: 2 }, sysInfo: null }) })
+  const stBad = await pv.status()
+  check('回读值与档位对不上时 ok=false，并逐项指出（视口 / DPR / safeTop / safeBottom）',
+    stBad.ok === false && stBad.problems.length === 4 && stBad.problems.every(p => /≠/.test(p)), JSON.stringify(stBad.problems))
+  await pv.reload()
+  let err = null
+  try { await pv.profile('nope') } catch (e) { err = e }
+  check('不存在的档位 → 报错并列出可用档位', !!err && /iphone-14/.test(String(err)), String(err))
+  check('档位库 9 档，顺序固定（默认档取第 3 个）',
+    list.length === 9 && list.map(p => p.id).join() === 'android-small,iphone-classic,iphone-x,iphone-xr,android-main,android-tall,iphone-14,android-20x9,phone-413x903',
+    list.map(p => p.id).join())
+
+  section('② 壳 + example：输入与触摸模拟')
+  // 每次点击之后紧挨着读日志，中间不放别的调用：日志是同步送达的，异步投递的回归要在这里变红
+  await pv.profile('iphone-x')
+  let p = pointOf('iphone-x')
+  await pv.tap(p.x, p.y) // 切档返回后不加任何等待，立刻点
+  let stTap = await pv.status()
+  let input = await pv.evaluate(() => window.__example.input)
+  check('切档后立刻点击能打到按钮（首帧已绘制），页面走鼠标路径',
+    input.mouse === 1 && input.touch === 0 && stTap.logCounts.error === 1, JSON.stringify({ input, logCounts: stTap.logCounts }))
+  check('点击后立刻读日志就有那条 error（同步送达）', stTap.logCounts.error === 1, JSON.stringify(stTap.logCounts))
+  const t = await pv.touch(true)
+  check('触摸模拟开 → ok 且页面确认', t.ok === true && t.actual === true, JSON.stringify(t))
+  await pv.tap(p.x, p.y)
+  const stTouch = await pv.status()
+  input = await pv.evaluate(() => window.__example.input)
+  check('开着时同一次点击到达页面的是 touch 事件，鼠标事件被拦下，按钮照样按得到',
+    input.touch === 1 && input.mouse === 1 && stTouch.logCounts.error === 2, JSON.stringify({ input, logCounts: stTouch.logCounts }))
+  const off = await pv.touch(false)
+  await pv.tap(p.x, p.y)
+  input = await pv.evaluate(() => window.__example.input)
+  check('关掉后恢复鼠标路径', off.actual === false && input.mouse === 2 && input.touch === 1, JSON.stringify(input))
+  const [r1, r2] = await Promise.all([pv.call('toPagePoint', 0, 0), pv.page.evaluate(() => { const r = document.getElementById('frame').getBoundingClientRect(); return { x: r.left, y: r.top } })])
+  check('坐标换算：页面 (0,0) 落在手机画面左上角', Math.abs(r1.x - r2.x) < 0.01 && Math.abs(r1.y - r2.y) < 0.01, JSON.stringify({ r1, r2 }))
+
+  section('② 壳 + example：日志与自动检出')
+  const logs = await pv.logs()
+  check('日志带 level / text / t，含那条 error', logs.some(l => l.level === 'error' && /undefinedHandler/.test(l.text)) && logs.every(l => 'level' in l && 'text' in l && 't' in l), JSON.stringify(logs.map(l => l.level)))
+  check('logs({ from }) 只取新增的', (await pv.logs({ from: logs.length - 1 })).length === 1, '')
+  check('clearLogs → 空', (await pv.clearLogs()) === 0 && (await pv.logs()).length === 0, '')
+  check('示例项目没有真机风险', (await pv.risks()).length === 0, JSON.stringify(await pv.risks()))
+  await pv.evaluate(() => { new window.Audio() }) // 桌面上能响、真机上不出声的写法
+  let risks = await pv.risks()
+  check('页面用了 new Audio() → 报出 audio 风险', risks.some(r => r.id === 'audio' && /decodeAudioData/.test(r.text)), JSON.stringify(risks))
+  check('自动检出也在「真机」tab 的徽标上计数', /badge warn">1</.test(await pv.page.evaluate(() => document.getElementById('tab-device').innerHTML)), '')
+  await pv.reload()
+  check('重载后日志与自动检出从零开始', (await pv.logs()).length === 1 && (await pv.risks()).length === 0, JSON.stringify(await pv.logs()))
+
+  section('② 壳 + example：调参与数值面板')
+  const set = await pv.set('speed', 6)
+  check('set(speed, 6) → applied，回读的声明里 value = 6', set.applied === true && set.state.params.find(p => p.key === 'speed').value === 6, JSON.stringify(set))
+  check('set 一个没声明的参数 → applied=false', (await pv.set('nope', 1)).applied === false, '')
+  const cfg = await pv.config()
+  check('config：文件清单 / 摘要 / 全量行', JSON.stringify(cfg.files) === '["game"]' && cfg.summary.length === 3 && cfg.rows.length === 4 && cfg.error === null, JSON.stringify(cfg.summary))
+  check('摘要读的是配置文件，不随临时调参变（文件里 speed 仍是 3）', cfg.summary.find(e => e.label === '弹跳速度').text === '3', JSON.stringify(cfg.summary))
+  check('search("radius") → 1 行', (await pv.search('radius')).length === 1, '')
+
+  section('② 壳 + example：真机核对清单')
+  const cl0 = await pv.checklist()
+  await pv.resetChecklist()
+  check('清单 11 项，初始未勾', cl0.total === 11 && (await pv.checklist()).done === 0, `total=${cl0.total}`)
+  const cl1 = await pv.check('input')
+  check('check(input) → 1/11', cl1.done === 1 && cl1.items.find(i => i.id === 'input').done === true, `done=${cl1.done}`)
+  let cerr = null
+  try { await pv.check('nope') } catch (e) { cerr = e }
+  check('check 不存在的项 → 报错', !!cerr, '')
+  const text = await pv.checklistText()
+  check('汇报文本：首行计数，已勾的带 ☑', /^真机核对 1\/11（/.test(text) && /☑ 玩法按钮/.test(text) && /☐ 每个弹窗/.test(text), text.split('\n')[0])
+  check('resetChecklist → 0/11', (await pv.resetChecklist()).done === 0, '')
+
+  section('② 壳 + example：截图 / 矩阵 / FPS / 清存档 / 面板')
+  const shot = await pv.shot(path.join(OUT, 'shot.png'))
+  check('shot：原始分辨率 PNG（375×812@3 → 1125×2436）', shot.kind === 'canvas' && shot.width === 1125 && shot.height === 2436 && exists(shot.path), JSON.stringify(shot))
+  const cap = await pv.capture()
+  check('capture：不给文件时返回 dataUrl', /^data:image\/png;base64,/.test(cap.dataUrl), '')
+  const mx = await pv.matrix(['iphone-14', 'android-20x9'], path.join(OUT, 'matrix'))
+  check('matrix：逐档切过去截图并带回读',
+    mx.length === 2 && mx.every(m => m.ok) && mx[0].width === 1170 && mx[1].width === 1236 && mx[1].height === 2745, JSON.stringify(mx))
+  const f = await pv.fps(800)
+  check('fps：采样到帧', f.frames > 10 && f.fps > 0 && f.ms >= 800, JSON.stringify(f))
+  const shellShot = await pv.shellShot(path.join(OUT, 'shell.png'))
+  check('shellShot：整壳 1280×1000', shellShot.width === 1280 && shellShot.height === 1000 && exists(shellShot.path), JSON.stringify(shellShot))
+  const frameShot = await pv.frameShot(path.join(OUT, 'frame.png'))
+  const stNow = await pv.status()
+  check('frameShot：手机画面按当前缩放（宽高 = 档位尺寸 × 缩放）',
+    Math.abs(frameShot.width - stNow.frame.w * stNow.scale) <= 1 && Math.abs(frameShot.height - stNow.frame.h * stNow.scale) <= 1,
+    JSON.stringify({ frameShot, frame: stNow.frame, scale: stNow.scale }))
+  await pv.evaluate(() => localStorage.setItem('selftest_key', '1'))
+  const cleared = await pv.clearStorage()
+  const kept = await pv.evaluate(() => ({ gone: localStorage.getItem('selftest_key') === null, profile: localStorage.getItem('__dev_profile') !== null }))
+  check('clearStorage：清掉页面存档，保留壳的档位设置', cleared.removed >= 1 && cleared.ok && kept.gone && kept.profile, JSON.stringify({ removed: cleared.removed, kept }))
+  const tabs = await pv.page.evaluate(() => Array.from(document.querySelectorAll('#tabs button')).map(b => b.textContent))
+  check('右侧四个 tab：调参 / 数值 / 真机 / 日志（置灰的素材 / 关卡 / 经济已移除）', tabs.join() === '调参,数值,真机,日志', tabs.join())
+  check('setTab 切换生效', (await pv.setTab('log')) === 'log' && await pv.page.evaluate(() => !document.getElementById('panel-log').hidden && document.getElementById('panel-tuning').hidden), '')
+  check('壳页面自己没有抛过错误（页面的报错走 logs()，不混进来）', (await pv.shellErrors()).length === 0, JSON.stringify(await pv.shellErrors()))
+
+  section('② 自动检出的夹具：只监听鼠标的页面')
+  const fx = await launch({ root: FIXTURE_MOUSE_ONLY })
+  try {
+    const fr = await fx.risks()
+    check('只注册了 mousedown → 报出 input 风险，并说明真机上会点不动', fr.length === 1 && fr[0].id === 'input' && /点不动/.test(fr[0].text), JSON.stringify(fr))
+    const early = await fx.reload()
+    const snap = await fx.call('risks') // 不等结论直接读壳里的快照：重载后要等 3 秒宽限期满才会再报
+    check('重载后 3 秒宽限期内快照为空（驱动库的 risks() 会替调用方等过宽限期）', early.ok && snap.length === 0, JSON.stringify(snap))
+    check('驱动库 risks() 等到结论', (await fx.risks()).length === 1, '')
+  } finally { await fx.close() }
+
+  section('③ 命令行')
+  // 必须异步起子进程：同步方式会堵住本进程的事件循环，上面 launch() 起的预览服务就停止响应了
+  const cli = async (...args) => {
+    try {
+      const r = await execFileAsync(process.execPath, [path.join(HERE, 'cli.mjs'), ...args], { encoding: 'utf8' })
+      return { status: 0, stdout: r.stdout, stderr: r.stderr }
+    } catch (e) { return { status: e.code, stdout: e.stdout || '', stderr: e.stderr || '' } }
+  }
+  const ok = await cli('status', '--origin', pv.origin)
+  check('status --origin：退出码 0，JSON 里 ok=true，项目名取自 /healthz', ok.status === 0 && JSON.parse(ok.stdout).ok === true && JSON.parse(ok.stdout).game === 'example', ok.stderr.slice(0, 200))
+  const shotCli = await cli('shot', '--origin', pv.origin, '--profile', 'iphone-14', '--wait', 'window.__example && window.__example.frames() > 0', '--out', path.join(OUT, 'cli-shot.png'))
+  const shotJson = shotCli.status === 0 ? JSON.parse(shotCli.stdout) : {}
+  check('shot --profile --wait --out：按档位出图', shotCli.status === 0 && shotJson.width === 1170 && exists(shotJson.path), shotCli.stderr.slice(0, 200))
+  const bad = await cli('profile', 'nope', '--origin', pv.origin)
+  check('不存在的档位：退出码 2，错误进 stderr', bad.status === 2 && /没有这个档位/.test(bad.stderr), `status=${bad.status} ${bad.stderr.slice(0, 120)}`)
+  const run = await cli('run', '--origin', pv.origin, '--steps', JSON.stringify([['profile', 'iphone-x'], ['touch', true], ['tap', 187, 744], ['logs']]))
+  const runJson = run.status === 0 ? JSON.parse(run.stdout) : []
+  check('run --steps：多步一次做完，点击后立刻读日志就有 error',
+    run.status === 0 && runJson[3].result.some(l => l.level === 'error'), run.stderr.slice(0, 200))
+  const help = await cli('--help')
+  check('--help 输出能力清单', help.status === 0 && /matrix/.test(help.stdout) && /checklist/.test(help.stdout), '')
+} finally {
+  await pv.close()
+}
+
+console.log(`\n===== selftest：${pass} 通过 / ${fail} 失败 =====`)
+process.exit(fail > 0 ? 1 : 0)

@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- 自测夹具：只监听鼠标事件、不监听触摸的页面——真机上没有鼠标，这个页面会点不动。预览壳应把它报成真机风险 -->
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><title>只监听鼠标的夹具</title>
+<style>html,body{margin:0;height:100%;background:#111}canvas{display:block;width:100%;height:100%}</style></head>
+<body>
+  <canvas id="gameCanvas"></canvas>
+  <script src="/_kit/preview-kit/profiles.js"></script>
+  <script src="/_kit/preview-kit/inject.js"></script>
+  <script>
+    var mousedowns = 0;
+    document.getElementById('gameCanvas').addEventListener('mousedown', function () { mousedowns++; });
+    window.__fixture = { mousedowns: function () { return mousedowns; } };
+  </script>
+</body>
+</html>
