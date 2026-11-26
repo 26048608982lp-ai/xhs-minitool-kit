@@ -56,11 +56,18 @@ export async function open(origin, opts = {}) {
   const game = opts.game || (health && health.project) || 'app'
   const url = origin + '/_kit/preview-kit/dev.html?title=' + encodeURIComponent(opts.title || game) +
     '&game=' + encodeURIComponent(game)
-  await page.goto(url, { waitUntil: 'load' })
-  const alive = await page.evaluate(() => typeof window.PreviewKit === 'object' && !!window.PreviewKit)
+  // 打开失败（导航超时、预览台脚本出错）就先把浏览器关掉再抛，不给调用方留一个关不掉的进程
+  let alive = false, why = ''
+  try {
+    await page.goto(url, { waitUntil: 'load' })
+    alive = await page.evaluate(() => typeof window.PreviewKit === 'object' && !!window.PreviewKit)
+    if (!alive) why = (await shellErrors()).join('\n  ')
+  } catch (e) {
+    await browser.close().catch(() => {})
+    throw e
+  }
   if (!alive) {
-    const why = (await shellErrors()).join('\n  ')
-    await browser.close()
+    await browser.close().catch(() => {})
     throw new Error('预览壳没有加载出来（window.PreviewKit 不存在）：' + url + (why ? '\n  ' + why : ''))
   }
   const call = (method, ...args) => page.evaluate(({ method, args }) => window.PreviewKit[method](...args), { method, args })
@@ -189,7 +196,13 @@ export async function open(origin, opts = {}) {
 export async function launch(opts = {}) {
   if (!opts.root) throw new Error('launch 需要传 root（项目目录）')
   const server = await startServer({ root: opts.root, port: opts.port, game: opts.game, title: opts.title })
-  const pv = await open(server.origin, { ...opts, game: opts.game || server.project })
+  let pv
+  try {
+    pv = await open(server.origin, { ...opts, game: opts.game || server.project })
+  } catch (e) {
+    await server.close().catch(() => {}) // 连不上就关掉刚起的服务，否则进程会被它一直挂着
+    throw e
+  }
   const closeBrowser = pv.close
   pv.close = async () => { try { await closeBrowser() } finally { await server.close() } }
   return pv
