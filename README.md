@@ -2,6 +2,8 @@
 
 小红书小工具（minitool）**构建合规工具四件套**：扫得了禁令、打得出平台肯收的 zip、验得动最终表现。纯 Python 标准库，零依赖（仅 verify 需要 playwright）。
 
+另含 **preview-kit 本地预览台**：在桌面浏览器里模拟小工具的运行窗口（机型档位、安全区遮挡、调参、数值面板），不上传包、不联网，每项能力都能被脚本和 AI 调用。Node 实现，本体零依赖（驱动与自测需要 Playwright）。
+
 ## 为什么存在
 
 小红书小工具是跑在受限沙箱里的**纯离线 Web 静态包**，平台审核会直接拒收不合规的包。以下约束全部来自实测（详见 [docs/gotchas.md](docs/gotchas.md)）：
@@ -16,9 +18,21 @@
 
 官方文档：https://miniapp-sandbox.xiaohongshu.com/minitool/doc
 
-## preview-kit（本地预览壳，2026-11-09 起）
+## preview-kit（本地预览台）
 
-除合规四件套外的 dev 工具件：机型档位模拟预览壳（两栏+固定视口 scale 一屏+调参桥+数值摘要卡+截图分形态 canvas/html2canvas）。单份真源，业务仓 dev.mjs 经 `/_kit/` 映射直读——接入步骤见 [preview-kit/README.md](preview-kit/README.md)。
+在桌面浏览器里模拟小工具的运行窗口，解决「本地看着没问题、到了手机上布局错位」：
+
+- 9 个机型档位一键切换，红条标出状态栏、原生按钮、home 条遮住的区域；
+- 调参滑杆、配置数值面板、页面日志汇总、真机核对清单；
+- 每项能力都是预览台里的一个函数，界面按钮和脚本调的是同一份。验收脚本用驱动库 `drive.mjs`，一次性调用用命令行 `cli.mjs`，调用后回读页面里的实际值。
+
+```bash
+node preview-kit/serve.mjs example      # 打开预览台，跑自带的示例项目
+node preview-kit/cli.mjs status --root example
+node preview-kit/selftest.mjs           # 自测，需要 Playwright
+```
+
+接入自己的项目、给脚本和 AI 调用、预览台验不了什么，见 [preview-kit/README.md](preview-kit/README.md)；版本变化见 [preview-kit/CHANGELOG.md](preview-kit/CHANGELOG.md)。
 
 ## 快速开始
 
@@ -48,7 +62,7 @@ python verify.py http://127.0.0.1:8080/index.html home 195,700
 
 ## shared/ — 跨仓共享运行时模块（真源，2026-11-05 起）
 
-`shared/` 存放多仓共用的运行时公共模块（跨形态平台层：xhs-bridge / cloud-kit / share-kit / asset-loader；小程序线引擎件：page-router / wx-api-shim / wxml-runtime / ui-kit，2026-11-09 上提），真源唯一母本；消费方（`D:\games\RedNoteGame`、`D:\miniprograms\RedNoteMiniTool`）的 `_shared/` 是构建期副本，由各仓 `_tools/sync-shared.py`（本仓脚本的同名副本）维护同步。规则与清单见 [`shared/README.md`](shared/README.md)。
+`shared/` 存放多仓共用的运行时公共模块（跨形态平台层：xhs-bridge / cloud-kit / share-kit / asset-loader；小程序线引擎件：page-router / wx-api-shim / wxml-runtime / ui-kit，2026-11-09 上提），真源唯一母本；消费方（各业务仓）的 `_shared/` 是构建期副本，由各仓 `_tools/sync-shared.py`（本仓脚本的同名副本）维护同步。规则与清单见 [`shared/README.md`](shared/README.md)。
 
 ```bash
 # 改共享模块的正确姿势（在任一业务仓改 _shared/ 后）：
