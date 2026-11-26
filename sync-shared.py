@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """sync-shared.py — 跨仓共享模块同步器（真源：本仓 shared/ → 各业务仓 _shared/）
 
-背景：RedNoteGame（游戏线）与 RedNoteMiniTool（小程序线）各自维护 _shared/ 副本，
+背景：游戏线与小程序线两个业务仓各自维护 _shared/ 副本，
 真源统一在本仓（xhs-minitool-kit）shared/。本脚本三仓皆有 git，覆盖操作永远可 diff/revert 回滚。
 
 用法（在任一业务仓根目录执行其 _tools/ 下的副本）:
@@ -21,7 +21,7 @@ from pathlib import Path
 KIT_ROOT = Path(r"D:\dev\xhs-minitool-kit")
 SHARED_SRC = KIT_ROOT / "shared"
 # 共享清单（真源 ↔ 业务仓 _shared 同名直拷）
-# 前 4 件=跨形态平台层（游戏/小程序两线共用）；后 4 件=小程序线引擎件（2026-11-09 上提真源，RedNoteGame 不消费）
+# 前 4 件=跨形态平台层（游戏/小程序两线共用）；后 4 件=小程序线引擎件（2026-11-09 上提真源，游戏线不消费）
 SHARED_FILES = [
     "xhs-bridge.js", "cloud-kit.js", "share-kit.js", "asset-loader.js",
     "page-router.js", "wx-api-shim.js", "wxml-runtime.js", "ui-kit.js",
