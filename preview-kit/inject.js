@@ -291,11 +291,20 @@
       }
     }
     var addEventListener = EventTarget.prototype.addEventListener;
+    var injected = false; // 自动化工具正在往页面里挂它自己的监听——不能算成页面自己的
     EventTarget.prototype.addEventListener = function (type) {
+      var name = String(type);
       var added = addEventListener.apply(this, arguments);
-      listened[String(type)] = true;
-      if (ALL_TYPES.indexOf(String(type)) >= 0 && !checkTimer) {
-        checkTimer = setTimeout(function () { checkTimer = null; checkInput(); }, 250);
+      // Playwright 驱动页面时会往 window 上挂一整套输入监听（含 touchstart / pointerdown），以它自己的一个标记事件打头。
+      // 不排除的话，「只监听鼠标」的页面会被当成有触摸监听而漏报——驱动库一接上，检出结果就时对时错
+      if (name === '__playwright_global_listeners_check__') {
+        injected = true;
+        Promise.resolve().then(function () { injected = false; }); // 它的监听在同一段同步代码里一口气挂完
+      } else if (!injected) {
+        listened[name] = true;
+        if (ALL_TYPES.indexOf(name) >= 0 && !checkTimer) {
+          checkTimer = setTimeout(function () { checkTimer = null; checkInput(); }, 250);
+        }
       }
       return added;
     };
