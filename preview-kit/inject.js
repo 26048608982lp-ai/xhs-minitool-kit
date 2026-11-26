@@ -250,11 +250,12 @@
       setRisk('audio', '用了 <audio> 或 new Audio()：真机上不出声，BGM 与音效要走 WebAudio 的 decodeAudioData');
     }
     if (typeof NativeAudio === 'function') {
+      var canConstruct = typeof Reflect === 'object' && typeof Reflect.construct === 'function';
       var ProbeAudio = function () {
         noteAudio();
-        var args = [null];
-        for (var i = 0; i < arguments.length; i++) args.push(arguments[i]);
-        return new (Function.prototype.bind.apply(NativeAudio, args))();
+        // 照原生构造器的语义转发：被 new 时保留子类（new.target），被当普通函数调用时照常返回一个新元素
+        if (canConstruct && typeof new.target === 'object') return Reflect.construct(NativeAudio, arguments, new.target);
+        return NativeAudio.apply(this, arguments);
       };
       ProbeAudio.prototype = NativeAudio.prototype;
       window.Audio = ProbeAudio;
