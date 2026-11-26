@@ -175,10 +175,12 @@
       return;
     }
     function dispatch(type, ev, active) {
-      var t = new Touch({ identifier: 1, target: ev.target, clientX: ev.clientX, clientY: ev.clientY,
+      // Touch 的 target 必须是元素；鼠标事件的目标偶尔会是文档本身，这时退到根元素
+      var el = ev.target && ev.target.nodeType === 1 ? ev.target : document.documentElement;
+      var t = new Touch({ identifier: 1, target: el, clientX: ev.clientX, clientY: ev.clientY,
         force: 1, radiusX: 10, radiusY: 10 });
       var live = active ? [t] : [];
-      ev.target.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true,
+      el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, composed: true,
         touches: live, targetTouches: live, changedTouches: [t] }));
       return t;
     }
