@@ -1,7 +1,9 @@
 // shell.js — 预览壳 v4 交互逻辑真源（preview-kit 单份参数化；项目经 dev.mjs 或 serve.mjs 的 /_kit/ 映射直读，无副本）
 // 结构：每项能力都是 PreviewKit 上的一个函数（文件末尾挂到 window），界面按钮只负责调用它。
 //       AI 与验收脚本经 drive.mjs / cli.mjs 调同一批函数（见 README「AI 调用」），返回值一律可 JSON 化。
-// 参数化：URL query ?title=<品牌名>&game=<id>（缺省 title=预览台 game=app）
+// 参数化：URL query ?title=<品牌名>&game=<id>&entry=<入口页>（缺省 title=预览台 game=app entry=game-dev.html）
+//   entry 指向项目里的任意页面：片场/演出预览这类非游戏页也能量档位截图。
+//   非游戏页可以不带 inject.js——那时页面没有 __DEV_INFO，status() 只比视口与 DPR，不比安全区。
 // 桥协议（msg.src 区分端点；调参端在项目侧 preview/tuning.js，不接则面板无回执）：
 //   壳 → iframe : { src:'dev-shell', type:'tuning.set',  payload:{k,v} }  改滑杆参数（即时生效，部分需重开）
 //                 { src:'dev-shell', type:'tuning.diff', payload:'HARD' } 切难度（iframe 侧 persist 后自 reload）
@@ -17,6 +19,7 @@ var CL_PREFIX = '__dev_checklist:';
 var QS = new URLSearchParams(location.search);
 var GAME = QS.get('game') || 'app';
 var TITLE = QS.get('title') || '预览台';
+var ENTRY = '/' + String(QS.get('entry') || 'game-dev.html').replace(/^\/+/, '');
 
 (function () {
   'use strict';
@@ -91,13 +94,38 @@ var TITLE = QS.get('title') || '预览台';
         if (done) return;
         var w = null, info = null;
         try { w = frame.contentWindow; info = w && w.__DEV_INFO; } catch (e) { info = null; }
-        var painted = !!(info && typeof info.frames === 'function' && info.frames() >= 2);
-        if (info && painted && (!w.XhsBridge || w.XhsBridge.ready)) return finish();
+        if (info) {
+          // 接了 inject.js 的页面：等它自己出过两帧（这个判据比数壳的帧可靠）
+          var painted = typeof info.frames === 'function' && info.frames() >= 2;
+          if (painted && (!w.XhsBridge || w.XhsBridge.ready)) return finish();
+        } else if (w) {
+          // 🔴 没接 inject.js 的页面（片场/演出预览这类）没有 __DEV_INFO：
+          //    改用「文档 readyState 完成 + 页面自己声明的就绪标志」。
+          //    直接判失败会让切档/重载一律等满 8 秒，而且 status() 也报不出真实视口。
+          var why = readyFallback(w);
+          if (why) return finish();
+        }
         if (Date.now() - t0 >= limit) return finish();
         setTimeout(tick, 16);
       }
       tick();
     });
+  }
+  // 无探针页面的就绪兜底：DOM 完成即算就绪；页面若挂了 ready 标志（__stage/__rig/__game…）就等它为真
+  function readyFallback(w) {
+    try {
+      if (w.document && w.document.readyState !== 'complete') return false;
+      var flags = ['__stage', '__rig', '__game', '__playableC', '__vfxPreview'];
+      var seen = false;
+      for (var i = 0; i < flags.length; i++) {
+        var v = w[flags[i]];
+        if (!v) continue;
+        seen = true;
+        if (v.ready) return true;
+      }
+      // 挂了标志但还没 ready → 继续等；一个标志都没有 → DOM 完成就算（不知道该等什么）
+      return seen ? false : true;
+    } catch (e) { return true; }
   }
   // 让页面重载，等新页面就绪后回读状态。超时也返回（带 ok:false 与原因），不让调用方挂住
   function reloadPage(timeout) {
@@ -117,13 +145,29 @@ var TITLE = QS.get('title') || '预览台';
   function probeActual() {
     try { return frame.contentWindow.__DEV_INFO ? frame.contentWindow.__DEV_INFO.actual() : null; } catch (e) { return null; }
   }
+  // iframe 自身的视口（不依赖页面的探针）：壳把 iframe 设成档位尺寸，正常应当一一对应
+  function viewportNow() {
+    try {
+      var w = frame.contentWindow;
+      if (!w) return null;
+      return { w: w.innerWidth, h: w.innerHeight, dpr: w.devicePixelRatio };
+    } catch (e) { return null; }
+  }
   // 状态快照：档位期望值 ↔ 页面实测值逐项比对。ok=false 说明预览壳没把档位真正落到页面上，这时的画面不可信
   function status() {
     var expected = { safeTop: safeTopOf(current), safeBottom: current.safeBottom };
     var actual = probeActual();
     var problems = [];
-    if (!actual) problems.push('页面探针 __DEV_INFO 未就绪');
-    else {
+    // 🔴 页面没引 inject.js（如片场/演出预览这类非游戏页）时没有 __DEV_INFO：
+    //    这时只比「iframe 实际视口」与档位——安全区无从比对，不算问题。
+    //    不能直接判失败，否则每切一次档都 ok:false，脚本分不清「壳没落档」和「页面不接探针」。
+    if (!actual) {
+      var vp = viewportNow();
+      if (!vp) problems.push('页面尚未就绪（读不到 iframe 视口）');
+      else if (vp.w !== current.w || vp.h !== current.h) {
+        problems.push('视口 ' + vp.w + '×' + vp.h + ' ≠ 档位 ' + current.w + '×' + current.h);
+      }
+    } else {
       if (actual.viewport.w !== current.w || actual.viewport.h !== current.h) {
         problems.push('视口 ' + actual.viewport.w + '×' + actual.viewport.h + ' ≠ 档位 ' + current.w + '×' + current.h);
       }
@@ -142,7 +186,7 @@ var TITLE = QS.get('title') || '预览台';
     logs.forEach(function (l) { if (l.level === 'error') errCount++; else if (l.level === 'warn') warnCount++; });
     return {
       ok: problems.length === 0, problems: problems,
-      title: TITLE, game: GAME, profile: current, frame: { w: frameW, h: frameH }, scale: curScale,
+      title: TITLE, game: GAME, entry: ENTRY, profile: current, frame: { w: frameW, h: frameH }, scale: curScale,
       touchSim: touchOn, tab: curTab, expected: expected, actual: actual, tuning: lastTuning,
       logCounts: { error: errCount, warn: warnCount, total: logs.length },
       riskGraceOver: riskGraceOver,
@@ -820,6 +864,37 @@ var TITLE = QS.get('title') || '预览台';
   document.getElementById('cl-reset').addEventListener('click', function () { resetChecklist(); flash('核对清单已清空'); });
 
   // ── 坐标换算：页面（游戏）CSS 坐标 → 壳页面坐标。手机框被 transform 缩放过，getBoundingClientRect 给的是缩放后的真实位置 ──
+  // ── 片场/演出页读数（stage 能力）──
+  // 约定：页面挂 window.__stage = { ready, list(), select(id), tick(t), read() }。
+  // 为什么要在壳里代跑：同源 iframe，壳能直接调页面函数；脚本只要一次 evaluate，
+  // 不用自己算 iframe 的坐标，也不会漏掉「档位切换后页面重载」这件事。
+  function stagePage() {
+    var w;
+    try { w = frame.contentWindow; } catch (e) { throw new Error('读不到 iframe（跨源？）'); }
+    if (!w || !w.__stage) throw new Error('页面没有 window.__stage——不是片场页，或 entry 指错了（当前 ' + ENTRY + '）');
+    return w.__stage;
+  }
+  function stageRead() {
+    var st = stagePage();
+    var r = st.read ? st.read() : null;
+    return { ok: !!st.ready, ready: !!st.ready, entry: ENTRY, errors: (st.errors || []).slice(), read: r };
+  }
+  function stageSelect(id) {
+    var st = stagePage();
+    if (typeof st.select !== 'function') throw new Error('片场页没有 select()');
+    return { ok: !!st.ready, entry: ENTRY, read: st.select(id) };
+  }
+  function stageTick(t) {
+    var st = stagePage();
+    if (typeof st.tick !== 'function') throw new Error('片场页没有 tick()');
+    return { ok: !!st.ready, entry: ENTRY, read: st.tick(Number(t)) };
+  }
+  function stageList() {
+    var st = stagePage();
+    if (typeof st.list !== 'function') throw new Error('片场页没有 list()');
+    return { ok: !!st.ready, entry: ENTRY, clips: st.list() };
+  }
+
   function toPagePoint(x, y) {
     var r = frame.getBoundingClientRect();
     return { x: r.left + x * r.width / frameW, y: r.top + y * r.height / frameH };
@@ -846,7 +921,7 @@ var TITLE = QS.get('title') || '预览台';
       waitReady().then(resolve);
     });
   });
-  frame.src = '/game-dev.html'; // 档位与触摸开关都已写进 localStorage，iframe 这时才开始加载
+  frame.src = ENTRY; // 档位与触摸开关都已写进 localStorage，iframe 这时才开始加载
 
   // ── 能力出口：界面按钮与 AI 驱动（drive.mjs / cli.mjs）调的都是这一份 ──
   window.PreviewKit = {
@@ -874,6 +949,11 @@ var TITLE = QS.get('title') || '预览台';
     resetChecklist: resetChecklist,
     checklistText: checklistText,
     setTab: setTab,
-    toPagePoint: toPagePoint
+    toPagePoint: toPagePoint,
+    // 片场（演出预览）读数：页面挂 window.__stage 才有，否则抛错说明原因
+    stageRead: stageRead,
+    stageSelect: stageSelect,
+    stageTick: stageTick,
+    stageList: stageList
   };
 })();

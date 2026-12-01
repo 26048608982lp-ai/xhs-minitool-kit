@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- stage.html — 片场类页面的最小夹具（preview-kit 自测用）：
+     不引 inject.js（没有 __DEV_INFO），只挂 window.__stage，用来验证壳与驱动对「非游戏页」的处理。
+     真实项目见 fengshen/pilot/stage.html。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>片场夹具</title>
+  <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#E8DCC6}canvas{display:block;width:100%;height:100%}</style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <script src="stage.js"></script>
+</body>
+</html>

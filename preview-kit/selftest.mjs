@@ -50,6 +50,16 @@ const exists = file => fs.existsSync(file) && fs.statSync(file).size > 0
 
 fs.rmSync(OUT, { recursive: true, force: true })
 
+// 子进程跑 cli.mjs：必须异步——同步方式会堵住本进程的事件循环，launch() 起的预览服务就停止响应了。
+// 放在顶层：③ 命令行 与 ④ 片场入口 两节都要用。
+  const cli = async (...args) => {
+    try {
+      const r = await execFileAsync(process.execPath, [path.join(HERE, 'cli.mjs'), ...args], { encoding: 'utf8' })
+      return { status: 0, stdout: r.stdout, stderr: r.stderr }
+    } catch (e) { return { status: e.code, stdout: e.stdout || '', stderr: e.stderr || '' } }
+  }
+
+
 // ───────────────────────── ① 启动器 ─────────────────────────
 section('① 启动器 serve.mjs')
 {
@@ -286,12 +296,6 @@ try {
 
   section('③ 命令行')
   // 必须异步起子进程：同步方式会堵住本进程的事件循环，上面 launch() 起的预览服务就停止响应了
-  const cli = async (...args) => {
-    try {
-      const r = await execFileAsync(process.execPath, [path.join(HERE, 'cli.mjs'), ...args], { encoding: 'utf8' })
-      return { status: 0, stdout: r.stdout, stderr: r.stderr }
-    } catch (e) { return { status: e.code, stdout: e.stdout || '', stderr: e.stderr || '' } }
-  }
   const ok = await cli('status', '--origin', pv.origin)
   check('status --origin：退出码 0，JSON 里 ok=true，项目名取自 /healthz', ok.status === 0 && JSON.parse(ok.stdout).ok === true && JSON.parse(ok.stdout).game === 'example', ok.stderr.slice(0, 200))
   const shotCli = await cli('shot', '--origin', pv.origin, '--profile', 'iphone-14', '--wait', 'window.__example && window.__example.frames() > 0', '--out', path.join(OUT, 'cli-shot.png'))
@@ -322,6 +326,85 @@ try {
   check('--help 输出能力清单', help.status === 0 && /matrix/.test(help.stdout) && /checklist/.test(help.stdout), '')
 } finally {
   await pv.close()
+}
+
+
+// ───────────────────── ④ 片场入口（entry）与 stage 能力 ─────────────────────
+// 覆盖 2026-12-01 新增的能力：iframe 入口可配（默认 game-dev.html）、无探针页面的就绪兜底、
+// 以及页面上挂 window.__stage 时的四项读数。夹具是 example/stage.html（不引 inject.js）。
+section('④ 片场入口与 stage 能力')
+{
+  // ① 启动器：entry 落进 healthz、shellUrl、返回值
+  const sp = await freePort()
+  const sv = await startServer({ root: EXAMPLE, port: sp, title: '示例', game: 'example', entry: 'stage.html' })
+  const hz = JSON.parse((await get(sv.origin, '/healthz')).body)
+  check('entry 进 /healthz', hz.entry === 'stage.html', JSON.stringify(hz.entry))
+  check('entry 进 shellUrl', sv.shellUrl.indexOf('entry=stage.html') >= 0, sv.shellUrl)
+  check('entry 进返回值', sv.entry === 'stage.html', String(sv.entry))
+  check('入口文件不存在时明确报错（带上入口名）', await (async () => {
+    try { await startServer({ root: EXAMPLE, port: 0, entry: 'nope.html' }); return false } catch (e) { return e.message.indexOf('nope.html') >= 0 }
+  })(), '')
+  await sv.close()
+
+  // ② 默认值不变：不给 entry 仍是 game-dev.html（不能破坏既有项目）
+  const dsp = await freePort()
+  const dsv = await startServer({ root: EXAMPLE, port: dsp })
+  check('不给 entry 时默认 game-dev.html', dsv.entry === 'game-dev.html', String(dsv.entry))
+  await dsv.close()
+
+  // ③ 驱动 + 壳：entry 指向片场页
+  const pv2 = await launch({ root: EXAMPLE, entry: 'stage.html' })
+  try {
+    const st = await pv2.status()
+    check('壳的 entry 是 stage.html', st.entry === '/stage.html', String(st.entry))
+    // 🔴 页面没引 inject.js → 没有 __DEV_INFO。这时 status 不能判失败，改为比 iframe 实际视口
+    check('无探针页面 status.ok（只比视口与 DPR）', st.ok === true && st.actual === null, JSON.stringify(st.problems))
+    check('驱动能定位 iframe（正则按 entry 生成，不写死 game-dev.html）', pv2.entry() === '/stage.html', pv2.entry())
+
+    const s1 = await pv2.stage()
+    check('stage() 读到 window.__stage', s1.ok === true && !!s1.read, JSON.stringify({ ok: s1.ok, errors: s1.errors }))
+    const list = await pv2.stageList()
+    check('stageList() 报出 4 个演出件', list.clips.length === 4, JSON.stringify(list.clips.map(c => c.id)))
+
+    const sel = await pv2.stageSelect('rig:attack')
+    check('stageSelect() 切到 rig:attack', sel.read.clip === 'rig:attack' && sel.read.kind === 'rig', JSON.stringify(sel.read.clip))
+
+    const t1 = await pv2.stageTick(0.73)
+    const t2 = await pv2.stageTick(0.73)
+    check('stageTick() 定位且同一时刻可重放',
+      t1.read.t === 0.73 && JSON.stringify(t1.read.probe) === JSON.stringify(t2.read.probe),
+      JSON.stringify({ t: t1.read.t, det: JSON.stringify(t1.read.probe) === JSON.stringify(t2.read.probe) }))
+
+    // 切档：无探针页面也要能等到就绪，并按新视口重排
+    const before = await pv2.stage()
+    const prof2 = await pv2.profile('iphone-14')
+    await pv2.wait(() => window.__stage && window.__stage.ready)
+    const after = await pv2.stage()
+    check('无探针页面切档后壳侧 ok', prof2.ok === true, JSON.stringify(prof2.problems))
+    check('切档后页面按新视口重排',
+      after.read.viewport.w === 390 && before.read.viewport.w === 375,
+      JSON.stringify({ before: before.read.viewport.w, after: after.read.viewport.w }))
+
+    // ④ 拍图：片场页也要能出原始分辨率 PNG
+    const shot = await pv2.shot(path.join(OUT, 'stage-shot.png'))
+    check('片场页可截图，尺寸 = 当前档位', shot.width === 390 && shot.height === 844, shot.width + '×' + shot.height)
+  } finally { await pv2.close() }
+
+  // ⑤ 不是片场页时给明确错误（不能静默返回 undefined）
+  const pv3 = await launch({ root: EXAMPLE })
+  try {
+    let msg = ''
+    try { await pv3.stage() } catch (e) { msg = e.message }
+    check('非片场页调 stage() 报明确原因', /没有 window.__stage/.test(msg), msg.slice(0, 120))
+  } finally { await pv3.close() }
+
+  // ⑥ 命令行：--entry + stage 命令
+  const cliStage = await cli('stage-tick', '0.5', '--root', EXAMPLE, '--entry', 'stage.html')
+  const cs = cliStage.status === 0 ? JSON.parse(cliStage.stdout) : {}
+  check('cli stage-tick --entry：退出码 0，读到 t=0.5', cliStage.status === 0 && cs.read && cs.read.t === 0.5, cliStage.stderr.slice(0, 160))
+  const cliList = await cli('stage-list', '--root', EXAMPLE, '--entry', 'stage.html')
+  const cl = cliList.status === 0 ? JSON.parse(cliList.stdout) : {}
+  check('cli stage-list：列出 4 个演出件', cliList.status === 0 && cl.clips && cl.clips.length === 4, cliList.stderr.slice(0, 160))
 }
 
 console.log(`\n===== selftest：${pass} 通过 / ${fail} 失败 =====`)

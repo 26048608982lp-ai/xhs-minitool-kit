@@ -2,6 +2,23 @@
 
 本文件记录 preview-kit（预览台）的版本变化，新版本在前。
 
+## [4.2.0] — 2026-12-01
+
+### 新增
+
+- **iframe 入口可配 `entry`**：`startServer()` / `startDev()` / `cli.mjs` 都收 `entry`（相对项目根，默认 `game-dev.html`）。指向项目里的任意页面——如 `pilot/stage.html` 这类「片场 / 演出预览」页——就能让预览台去量它的档位与截图。`/healthz`、`shellUrl`、返回值都带上 `entry`，不必再为这类页面复制一份入口文件。
+- **`stage` 四项读数能力**：页面上挂 `window.__stage = { ready, list(), select(id), tick(t), read() }` 时，壳与驱动可直接读写它 —— `PreviewKit.stageRead/stageSelect/stageTick/stageList`，对应 `drive.mjs` 的 `stage() / stageSelect() / stageTick() / stageList()` 与 `cli.mjs` 的 `stage / stage-list / stage-select / stage-tick`（片场页用 `--entry` 指路）。定位语义与 Godot 的 `seek(seconds)` 对齐：`stageTick(t)` 吃绝对时刻、纯求值，同一个 t 两次结果必须一致。
+- 示例项目补 `example/stage.html` + `example/stage.js`（不引 inject.js 的最小片场页），自测用它覆盖整条链路。
+- 自测 81 → **97 项**：新增「④ 片场入口与 stage 能力」一节（entry 三处落点、默认值不变、无探针页 status、驱动定位、四项读数、切档重排、截图、非片场页报错、两个 cli 命令）。
+
+### 修复
+
+- **驱动定位 iframe 写死 `/game-dev\.html/`**：`entry` 换成别的页面后，`drive.mjs` 的 `frame()` 找不到 iframe，所有 `evaluate` / `wait` 全部失效。改成按壳实际加载的 `entry` 生成正则，并排除壳页自身（壳 URL 的 query 里就含 entry 的值，只用文件名匹配会先命中外层壳页）。
+- **`drive.wait()` 绑死旧 Frame**：切档 / 重载会销毁 iframe 的 Frame 对象，绑死时 `waitForFunction` 一直超时。改成在 page 上轮询、每轮重新查找 iframe，重载中途视为「还没就绪」。
+- **无探针页面被判失败**：`status()` 见不到 `__DEV_INFO` 就直接 `ok:false`，导致片场这类不引 `inject.js` 的页面每切一次档都报错，脚本分不清「壳没落档」和「页面不接探针」。改成退化为只比 iframe 实际视口与 DPR，`actual: null` 表示该页面没有探针。
+- **无探针页面切档后等满超时**：`waitReady()` 只认 `__DEV_INFO.frames()`。补一条兜底：文档 `readyState` 完成，且页面若声明了就绪标志（`__stage` / `__rig` / `__game` / `__playableC` / `__vfxPreview`）就等它为真。
+- `drive.wait()` 的表达式字符串不再先在本进程求值（`window` 在 Node 里不存在），原样交给 Playwright 在页面里求值。
+
 ## [4.1.0] — 2026-11-26
 
 ### 新增

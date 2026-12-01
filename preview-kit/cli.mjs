@@ -14,6 +14,9 @@
 //   tap <x> <y> [--wait 表达式]                                按游戏坐标点击
 //   matrix --profiles a,b,c [--out 目录] [--wait 表达式] [--settle 毫秒]   设备形状矩阵截图
 //   run --steps '[["profile","iphone-14"],["shot","a.png"],["logs"]]'   一次做多步（方法名同 drive.mjs）
+//   stage                                                片场读数（页面须挂 window.__stage）
+//   stage-list | stage-select <id> | stage-tick <秒>      可演清单 | 切演出件 | 定位到时刻
+//     片场页用 --root 起服务时加 --entry <路径>，如 --entry pilot/stage.html
 // 截图类命令的三个可选项：--profile 先切档；--wait 是在游戏页面里求值的表达式，为真才算画面就绪（如
 //   "window.__game && window.__game.ready"）；--settle 是就绪后再静置的毫秒数。切档 / 重载返回时页面只保证画出了第一帧，
 //   要等素材加载完之类游戏自己的条件，用 --wait。
@@ -42,7 +45,7 @@ function command() {
       origin: { type: 'string' }, root: { type: 'string' }, game: { type: 'string' }, title: { type: 'string' },
       out: { type: 'string' }, profile: { type: 'string' }, profiles: { type: 'string' }, ms: { type: 'string' },
       steps: { type: 'string' }, from: { type: 'string' }, settle: { type: 'string' }, wait: { type: 'string' },
-      json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
+      entry: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }
     }
   })
   return { v, a }
@@ -53,8 +56,8 @@ async function main() {
   if (v.help || !a.length) { console.log(usage()); return }
   const name = a[0]
   const pv = v.origin
-    ? await open(v.origin, { game: v.game, title: v.title })
-    : await launch({ root: v.root || '.', game: v.game, title: v.title })
+    ? await open(v.origin, { game: v.game, title: v.title, entry: v.entry })
+    : await launch({ root: v.root || '.', game: v.game, title: v.title, entry: v.entry })
   try {
     let result
     const shotFile = () => v.out || (pv.game + '-shot-' + Date.now() + '.png')
@@ -88,6 +91,10 @@ async function main() {
       case 'set': result = await pv.set(a[1], numOr(a[2])); break
       case 'difficulty': result = await pv.difficulty(a[1]); break
       case 'restart': result = await pv.restart(); break
+      case 'stage': result = await pv.stage(); break
+      case 'stage-list': result = await pv.stageList(); break
+      case 'stage-select': result = await pv.stageSelect(a[1]); break
+      case 'stage-tick': result = await pv.stageTick(numOr(a[1])); break
       case 'config': result = await pv.config(); break
       case 'search': result = await pv.search(a[1]); break
       case 'logs': result = await pv.logs(v.from ? { from: Number(v.from) } : {}); break

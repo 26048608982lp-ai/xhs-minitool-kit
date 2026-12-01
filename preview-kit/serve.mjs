@@ -49,6 +49,7 @@ const HELP = `preview-kit ${VERSION} — 小红书小工具本地预览台启动
   --port <n>     起始端口（默认 ${DEFAULT_PORT}；被占自动顺延；0 = 系统随机分配）
   --title <名>   壳顶栏显示名（默认 = 项目 id）
   --game <id>    项目 id：截图文件名前缀、/healthz 的 project（默认 = 根目录名）
+  --entry <路径> 壳 iframe 的入口页（默认 game-dev.html）。指向项目里的任意页面，如 pilot/stage.html
   --no-open      不自动打开浏览器（设了环境变量 CI 时也默认不打开）
   -h, --help     显示本说明
 
@@ -109,15 +110,20 @@ function sendEntry(res, root, transform) {
 }
 
 /** 启动一个预览服务。
- *  opts: { root, port?, game?, title?, open?, entryTransform? }
- *    open           为 true 时起好后打开浏览器（环境变量 CI 存在时不打开）
+ *  opts: { root, port?, game?, title?, open?, entry?, entryTransform? }
+ *    open           为 true 时起好后打开浏览器（环境变量 CI 存在时不开）
+ *    entry          壳 iframe 的入口页，相对项目根（默认 game-dev.html）。
+ *                   给别的值就指向任意页面——如 pilot/stage.html（片场/演出预览这类非游戏页）。
+ *                   入口页不必引用 /_kit/ 脚本：档位模拟靠 inject.js，而那要页面自己引。
  *    entryTransform (indexHtml) => 开发入口的 HTML：给了它，/game-dev.html 就不再是文件而是现拼的；返回空串视为改写失败 */
 export async function startServer(opts = {}) {
   const root = path.resolve(opts.root || '.')
   const project = opts.game || path.basename(root)
   const title = opts.title || project
-  if (!opts.entryTransform && !fs.existsSync(path.join(root, 'game-dev.html'))) {
-    throw new Error(`${root} 下没有 game-dev.html——项目根目录须含它（预览台 iframe 的入口页）`)
+  // 入口名要带前导斜杠的形式给壳用：'game-dev.html' → '/game-dev.html'
+  const entryName = String(opts.entry || 'game-dev.html').replace(/^\/+/, '')
+  if (!opts.entryTransform && !fs.existsSync(path.join(root, entryName))) {
+    throw new Error(`${root} 下没有 ${entryName}——预览台 iframe 的入口页（可用 entry 选项指向别的页面）`)
   }
   const wantPort = Number.isInteger(opts.port) ? opts.port : DEFAULT_PORT
   const startedAt = new Date().toISOString()
@@ -129,7 +135,8 @@ export async function startServer(opts = {}) {
     if (urlPath === '/favicon.ico') { res.writeHead(204); res.end(); return }
     if (urlPath === '/healthz') {
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
-      res.end(JSON.stringify({ ok: true, kit: 'preview-kit', version: VERSION, project, root, port: realPort, pid: process.pid, startedAt }))
+      // entry 也报出去：drive.mjs 的 open() 靠它决定壳 URL 里的 ?entry=（否则退回 game-dev.html）
+      res.end(JSON.stringify({ ok: true, kit: 'preview-kit', version: VERSION, project, root, port: realPort, pid: process.pid, startedAt, entry: entryName }))
       return
     }
     if (urlPath.startsWith('/_kit/')) {
@@ -149,10 +156,10 @@ export async function startServer(opts = {}) {
     }
   }
   const origin = `http://127.0.0.1:${realPort}`
-  const shellUrl = `${origin}/_kit/preview-kit/dev.html?title=${encodeURIComponent(title)}&game=${encodeURIComponent(project)}`
+  const shellUrl = `${origin}/_kit/preview-kit/dev.html?title=${encodeURIComponent(title)}&game=${encodeURIComponent(project)}&entry=${encodeURIComponent(entryName)}`
   if (opts.open && !process.env.CI) openBrowser(shellUrl)
   return {
-    server, origin, port: realPort, project, root, title,
+    server, origin, port: realPort, project, root, title, entry: entryName,
     shifted: wantPort !== 0 && realPort !== wantPort, // 0 = 随机分配，谈不上顺延
     shellUrl,
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) })
@@ -187,7 +194,7 @@ export async function startDev(opts = {}) {
   const srv = await startServer({ ...opts, root, open })
   console.log(`[dev] ${srv.project} · ${srv.origin}   （/healthz 可查项目指纹${srv.shifted ? `；端口被占，已从 ${opts.port ?? DEFAULT_PORT} 顺延` : ''}）`)
   console.log(`[dev] 壳   ${srv.shellUrl}`)
-  console.log(`[dev] 裸页 ${srv.origin}/game-dev.html   （不经壳：不模拟窗口尺寸与安全区）`)
+  console.log(`[dev] 裸页 ${srv.origin}/${srv.entry}   （不经壳：不模拟窗口尺寸与安全区）`)
   return { ...srv, stop: async () => { if (watcher) watcher.kill(); await srv.close() } }
 }
 
@@ -198,7 +205,7 @@ async function main() {
   if (s.shifted) console.log(`[preview-kit] 端口 ${opts.port} 被占，已顺延到 ${s.port}`)
   console.log(`[preview-kit] ${s.project} · ${s.origin}   （/healthz 可查项目指纹）`)
   console.log(`[preview-kit] 壳   ${s.shellUrl}`)
-  console.log(`[preview-kit] 裸页 ${s.origin}/game-dev.html   （不经壳：不模拟窗口尺寸与安全区）`)
+  console.log(`[preview-kit] 裸页 ${s.origin}/${s.entry}   （不经壳：不模拟窗口尺寸与安全区）`)
 }
 
 const invokedAsMain = process.argv[1] &&

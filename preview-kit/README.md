@@ -162,12 +162,13 @@ node preview-kit/cli.mjs run --origin http://127.0.0.1:8140 --steps '[["profile"
 
 不给 `--origin` 而给 `--root <项目目录>`，命令会临时起一个服务，结束时关掉。全部能力见 `node preview-kit/cli.mjs --help`。
 
-### 返回值的四条约定
+### 返回值的五条约定
 
 1. **`ok: false` 就是失败。** 回读值与档位对不上（视口、像素比、安全区）、浏览器不支持合成触摸、等待超时，都会让 `ok` 变成 `false`，`problems` 里写明哪一项对不上。命令行此时退出码为 1，出错退出码为 2。
 2. **`set()` 看 `applied`。** 页面没有声明这个参数，或回读到的值不是你设的值，`applied` 为 `false`。
 3. **切档、重载、打开，返回时页面已经画出首帧。** 预览台等页面自己出过至少两帧才返回。不少页面在首帧绘制时才登记按钮，返回得太早，紧跟着的点击就会落空。要等素材加载完这类页面内部的条件，用 `wait(() => …)` 或命令行的 `--wait "<表达式>"`。
 4. **操作之后立刻读日志，读得到。** 页面的报错同步送到预览台，不经过异步消息。
+5. **`entry` 指到非游戏页时，`ok` 的含意变了。** 那类页面没有 `__DEV_INFO`，`status()` 只核对 iframe 视口与像素比（安全区无从比对），`actual` 为 `null`。
 
 ### 常用做法
 
@@ -184,6 +185,48 @@ await pv.wait(() => window.__game && window.__game.ready)
 ```
 
 `tap`、`drag`、`press` 的坐标是页面的 CSS 像素，预览台负责换算到缩放后的屏幕位置。
+
+### 非游戏页：`entry` 与 `stage`
+
+预览台的 iframe 默认加载 `/game-dev.html`。项目里另有「不是游戏、但要按档位看」的页面时
+（演出预览、片场、调试面板），用 `entry` 指过去，不必为它复制一份入口文件：
+
+```bash
+# 命令行：指到 pilot/stage.html
+node preview-kit/serve.mjs <项目目录> --entry pilot/stage.html
+node preview-kit/cli.mjs stage --root <项目目录> --entry pilot/stage.html
+```
+
+```js
+// 驱动库
+const pv = await launch({ root: '项目目录', entry: 'pilot/stage.html' })
+const st = await pv.status()   // → entry: '/pilot/stage.html'
+```
+
+这类页面通常不引 `inject.js`（它只服务小工具的 `xhs` 模拟）。**没有 `__DEV_INFO` 不算失败**：
+`status()` 退化为只比 iframe 的实际视口与像素比（`actual: null` 表示该页没接探针），
+就绪判定改看文档 `readyState` + 页面自己声明就绪标志（`__stage` / `__rig` / `__game` / `__playableC` / `__vfxPreview`）。
+
+页面挂上 `window.__stage` 后，还有四项读数能力（契约：`{ ready, errors, list(), select(id), tick(t), read() }`）：
+
+| 驱动库 | 命令行 | 做什么 |
+|---|---|---|
+| `pv.stage()` | `stage` | 当前读数（含 `read()` 原样返回） |
+| `pv.stageList()` | `stage-list` | 可演清单 `[{ id, kind, label, duration, loop }]` |
+| `pv.stageSelect(id)` | `stage-select <id>` | 切到某个演出件并回读 |
+| `pv.stageTick(t)` | `stage-tick <秒>` | 定位到绝对时刻并回读 |
+
+`stageTick(t)` 的语义与 Godot 的 `AnimationPlayer.seek(seconds)` 对齐：吃绝对时刻、只求值不推进，
+**同一个 `t` 调两次必须得到同一结果**——逐帧看、慢放、拖时间轴、跳帧录像都靠这一条成立。
+
+```js
+const pv = await launch({ root: '项目目录', entry: 'pilot/stage.html' })
+await pv.stageTick(0.73)                 // → { ok, entry, read: { t, phase, probe, … } }
+await pv.stageSelect('vfx:ring')
+await pv.stageTick(0.73)                 // 两次结果一致 = 可重放
+await pv.shot('hit.png')                 // 该时刻的画面
+```
+
 
 ## 预览台验不了什么
 
